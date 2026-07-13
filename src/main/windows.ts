@@ -1,0 +1,176 @@
+import { app, BrowserWindow } from 'electron'
+import { join } from 'path'
+import { appState } from './app-state'
+
+/**
+ * 窗口管理 —— 搜索窗（Spotlight 式）与管理窗（完整 CRUD）
+ *
+ * 设计思路：
+ * - 双窗口模型：搜索窗轻量、无边框、失焦隐藏、可被全局快捷键瞬时唤起；
+ *   管理窗常规窗口，承载增删改查，关闭即隐藏（托盘常驻）。
+ * - 窗口预创建并隐藏，首次唤起无需重建，体验顺滑。
+ * - 通过 hash 区分两个窗口加载的视图（#/search 与 #/manager），
+ *   复用同一渲染入口。
+ */
+
+let searchWindow: BrowserWindow | null = null
+let managerWindow: BrowserWindow | null = null
+
+/** 是否开发环境（未打包） */
+const isDev = !app.isPackaged
+
+/**
+ * 解析应用图标路径（窗口标题栏/任务栏图标）。
+ * - 开发态：从项目根 resources/icon.png 读取（主进程产物在 out/main，需上溯两级）。
+ * - 打包态：由 electron-builder 的 extraResources 复制到 process.resourcesPath 下。
+ */
+function resolveIcon(): string {
+  return app.isPackaged
+    ? join(process.resourcesPath, 'icon.png')
+    : join(__dirname, '../../resources/icon.png')
+}
+
+/**
+ * 加载渲染入口，按 hash 路由到不同视图。
+ * - 开发：从 electron-vite 注入的 ELECTRON_RENDERER_URL 加载（HMR）。
+ * - 生产：从打包产物 out/renderer/index.html 加载。
+ */
+function loadRenderer(win: BrowserWindow, hash: string): void {
+  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
+    win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/#${hash}`)
+  } else {
+    win.loadFile(join(__dirname, '../renderer/index.html'), { hash })
+  }
+}
+
+/** 创建搜索窗：无边框、透明、失焦隐藏、置顶、不出现在任务栏 */
+function createSearchWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 760,
+    height: 500,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    show: false,
+    center: true,
+    alwaysOnTop: true,
+    backgroundColor: '#00000000',
+    icon: resolveIcon(),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+
+  loadRenderer(win, 'search')
+
+  // 失焦自动隐藏（保留窗口实例，重开极快）
+  win.on('blur', () => {
+    if (win.isVisible()) win.hide()
+  })
+  // 拦截关闭（如 Alt+F4），改为隐藏，避免窗口被销毁
+  win.on('close', (e) => {
+    if (!appState.isQuitting) {
+      e.preventDefault()
+      win.hide()
+    }
+  })
+  win.on('closed', () => {
+    if (searchWindow === win) searchWindow = null
+  })
+
+  return win
+}
+
+/** 创建管理窗：常规窗口，关闭时隐藏而非销毁 */
+function createManagerWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1000,
+    height: 680,
+    minWidth: 820,
+    minHeight: 560,
+    show: false,
+    title: 'Snippet Manager',
+    autoHideMenuBar: true,
+    backgroundColor: '#1e1e2e',
+    icon: resolveIcon(),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+
+  loadRenderer(win, 'manager')
+
+  // 关闭即隐藏（托盘常驻应用），真正退出时由 appState.isQuitting 放行
+  win.on('close', (e) => {
+    if (!appState.isQuitting) {
+      e.preventDefault()
+      win.hide()
+    }
+  })
+  win.on('closed', () => {
+    if (managerWindow === win) managerWindow = null
+  })
+
+  return win
+}
+
+/** 确保两个窗口均已创建（隐藏态），用于启动时预热与唤起前兜底 */
+export function ensureWindows(): void {
+  if (!searchWindow || searchWindow.isDestroyed()) {
+    searchWindow = createSearchWindow()
+  }
+  if (!managerWindow || managerWindow.isDestroyed()) {
+    managerWindow = createManagerWindow()
+  }
+}
+
+/**
+ * 向搜索窗渲染层发送 'search:shown' 事件。
+ * 思路：等待页面加载完成后再发送，避免渲染层尚未注册监听而错过事件。
+ */
+function notifySearchShown(win: BrowserWindow): void {
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', () =>
+      win.webContents.send('search:shown')
+    )
+  } else {
+    win.webContents.send('search:shown')
+  }
+}
+
+/**
+ * 切换搜索窗显隐（快捷键触发）。
+ * 已显示且聚焦则隐藏，否则显示并聚焦、通知渲染层清空输入。
+ */
+export function toggleSearchWindow(): void {
+  ensureWindows()
+  const win = searchWindow!
+  if (win.isVisible() && win.isFocused()) {
+    win.hide()
+  } else {
+    win.show()
+    win.focus()
+    notifySearchShown(win)
+  }
+}
+
+/** 隐藏搜索窗（回车复制后调用） */
+export function hideSearchWindow(): void {
+  searchWindow?.hide()
+}
+
+/** 显示并聚焦管理窗 */
+export function showManagerWindow(): void {
+  ensureWindows()
+  const win = managerWindow!
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}

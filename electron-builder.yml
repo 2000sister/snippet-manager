@@ -1,0 +1,19 @@
+appId: com.snippet.manager
+productName: Snippet Manager
+directories:
+  buildResources: resources
+  output: dist
+files:
+  - out/**/*
+# 运行时图标（托盘/窗口用）：复制到打包产物的 resources 目录，供主进程读取
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+# Windows 打包目标：NSIS 安装包，使用 resources/icon.ico 作为 exe 与安装程序图标
+win:
+  icon: resources/icon.ico
+  target:
+    - nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

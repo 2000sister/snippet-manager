@@ -1,0 +1,102 @@
+/**
+ * 共享类型定义 —— 主进程 / 预加载 / 渲染层共同引用
+ *
+ * 设计思路：将数据模型与 IPC 契约集中在 shared 层，
+ * 三端引用同一份类型，避免结构漂移与手写重复类型。
+ */
+
+/** 支持的语言枚举：用于语言选择器与 highlight.js 高亮注册 */
+export type SnippetLanguage =
+  | 'plaintext'
+  | 'json'
+  | 'javascript'
+  | 'typescript'
+  | 'yaml'
+  | 'xml'
+  | 'html'
+  | 'css'
+  | 'scss'
+  | 'bash'
+  | 'sql'
+  | 'python'
+  | 'go'
+  | 'markdown'
+
+/** 单个代码片段 */
+export interface Snippet {
+  /** 唯一标识，crypto.randomUUID() 生成 */
+  id: string
+  /** 显示名，搜索时最高权重字段 */
+  title: string
+  /** 语言，决定高亮与筛选 */
+  language: SnippetLanguage
+  /** 标签数组，用于分类筛选与搜索次权重字段 */
+  tags: string[]
+  /** 可选说明 */
+  description?: string
+  /** 代码正文 */
+  content: string
+  /** 创建时间戳（ms） */
+  createdAt: number
+  /** 更新时间戳（ms） */
+  updatedAt: number
+}
+
+/** 新建片段时的输入字段（id 与时间戳由主进程补全） */
+export type SnippetInput = Pick<
+  Snippet,
+  'title' | 'language' | 'tags' | 'description' | 'content'
+>
+
+/** 更新片段时的补丁，所有字段可选 */
+export type SnippetPatch = Partial<SnippetInput>
+
+/** 存储文件结构 */
+export interface StoreData {
+  version: number
+  snippets: Snippet[]
+}
+
+/** 应用设置（独立 settings.json 存储） */
+export interface Settings {
+  /** 全局唤起搜索窗的快捷键，Electron Accelerator 字符串 */
+  searchShortcut: string
+}
+
+/** 搜索结果：片段 + 得分，便于排序与调试 */
+export interface SearchResult {
+  snippet: Snippet
+  score: number
+}
+
+/**
+ * 预加载层通过 contextBridge 暴露给渲染层的 API 契约。
+ * 渲染层仅能调用此处声明的方法，无法直接访问 Node / Electron 能力（安全隔离）。
+ */
+export interface Api {
+  snippet: {
+    list(): Promise<Snippet[]>
+    create(input: SnippetInput): Promise<Snippet>
+    update(id: string, patch: SnippetPatch): Promise<Snippet>
+    remove(id: string): Promise<void>
+  }
+  clipboard: {
+    /** 写入文本到系统剪贴板 */
+    copy(text: string): Promise<void>
+  }
+  window: {
+    /** 隐藏搜索窗（回车复制后调用） */
+    hideSearch(): void
+    /** 打开/聚焦管理窗 */
+    showManager(): void
+  }
+  settings: {
+    get(): Promise<Settings>
+    update(patch: Partial<Settings>): Promise<Settings>
+  }
+  /**
+   * 订阅主进程事件（如 search:shown），返回取消订阅函数。
+   * 用于窗口被快捷键唤起时通知渲染层清空输入并聚焦。
+   */
+  on(channel: string, cb: (...args: unknown[]) => void): () => void
+}

@@ -1,0 +1,79 @@
+/* ===== 主题变量 ===== */
+:root {
+  --bg: #1e1e2e;
+  --bg-elevated: #2a2a3c;
+  --bg-hover: #313145;
+  --bg-active: #3a3a52;
+  --border: #3a3a52;
+  --text: #e4e4ef;
+  --text-dim: #9a9ab0;
+  --text-faint: #6a6a82;
+  --accent: #7c83ff;
+  --accent-soft: rgba(124, 131, 255, 0.15);
+  --danger: #ff6b6b;
+  --radius: 10px;
+  --mono: 'Cascadia Code', 'Fira Code', 'JetBrains Mono', Consolas, monospace;
+}
+
+/* ===== Reset ===== */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  color: var(--text);
+  /* 透明背景：搜索窗由 .palette 卡片提供可见背景；管理窗由窗口背景色兜底 */
+  background: transparent;
+  font-size: 14px;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  color: inherit;
+}
+
+/* 允许代码区域选择文本 */
+.code-block,
+.palette__preview {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ===== 滚动条 ===== */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--bg-active);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
