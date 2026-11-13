@@ -7,7 +7,8 @@ import {
   updateSnippet
 } from './store'
 import { getSettings, updateSettings } from './settings'
-import { registerSearchShortcut } from './shortcut'
+import { tryRegisterShortcut } from './shortcut'
+import { refreshTrayMenu } from './tray'
 import { hideSearchWindow, showManagerWindow } from './windows'
 import type { Settings, SnippetInput, SnippetPatch } from '../shared/types'
 
@@ -68,11 +69,29 @@ export function registerIpc(): void {
 
   // —— 设置 ——
   ipcMain.handle('settings:get', () => getSettings())
+
   ipcMain.handle('settings:update', async (_e, patch: Partial<Settings>) => {
-    const next = await updateSettings(patch)
-    // 快捷键改了必须重新绑定全局键：registerSearchShortcut 先注销旧键再注册新键，
-    // 否则旧快捷键会一直生效、新快捷键不生效，表现为设置“保存了但没用”
-    if ('searchShortcut' in patch) await registerSearchShortcut()
-    return next
+    // 字段存在但值不是字符串（如显式 undefined）必须在这里拒绝：
+    // 否则会落到下面的普通更新分支，把 undefined 合并进 settings.json，
+    // 而 JSON 序列化会直接丢弃该键，重启后快捷键静默回落默认值（D11）。
+    if ('searchShortcut' in patch && typeof patch.searchShortcut !== 'string') {
+      throw new Error('快捷键必须是字符串')
+    }
+
+    // 快捷键单独走「先绑后写」：绑不上就绝不落盘，settings.json 保持旧值。
+    if (typeof patch.searchShortcut === 'string') {
+      const accelerator = patch.searchShortcut.trim()
+      if (!accelerator) throw new Error('快捷键不能为空')
+      if (!tryRegisterShortcut(accelerator)) {
+        throw new Error(`快捷键注册失败（可能被其他应用占用）: ${accelerator}`)
+      }
+      // 绑定已成功，此时落盘；写失败则抛回渲染层，托盘菜单保持旧文案
+      const next = await updateSettings({ ...patch, searchShortcut: accelerator })
+      await refreshTrayMenu()
+      return next
+    }
+
+    // 不含 searchShortcut 的普通设置更新
+    return await updateSettings(patch)
   })
 }

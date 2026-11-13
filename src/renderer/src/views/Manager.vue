@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSnippetStore } from '../stores/snippets'
+import SettingsPanel from '../components/SettingsPanel.vue'
 import type { Snippet, SnippetInput, SnippetLanguage } from '@shared/types'
 
 /**
@@ -32,6 +33,9 @@ const LANGS: SnippetLanguage[] = [
   'go',
   'markdown'
 ]
+
+// —— 设置面板 ——
+const showSettings = ref(false)
 
 // —— 筛选状态 ——
 const filterText = ref('')
@@ -201,6 +205,7 @@ onBeforeUnmount(() => {
       <h1>Snippet Manager</h1>
       <div class="manager__header-actions">
         <span class="manager__count">共 {{ snippets.length }} 条</span>
+        <button class="btn" @click="showSettings = true">设置</button>
         <button class="btn btn--primary" @click="startNew">+ 新建</button>
       </div>
     </header>
@@ -325,6 +330,8 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
+
+    <SettingsPanel v-if="showSettings" @close="showSettings = false" />
   </div>
 </template>
 
