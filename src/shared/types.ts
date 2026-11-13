@@ -70,6 +70,12 @@ export interface SearchResult {
 }
 
 /**
+ * 主进程可向渲染层推送的事件通道白名单。
+ * 集中定义于此，使三端共用同一份通道名，预加载层可据此做运行时校验。
+ */
+export type EventChannel = 'search:shown' | 'snippets:changed'
+
+/**
  * 预加载层通过 contextBridge 暴露给渲染层的 API 契约。
  * 渲染层仅能调用此处声明的方法，无法直接访问 Node / Electron 能力（安全隔离）。
  */
@@ -97,6 +103,7 @@ export interface Api {
   /**
    * 订阅主进程事件（如 search:shown），返回取消订阅函数。
    * 用于窗口被快捷键唤起时通知渲染层清空输入并聚焦。
+   * channel 限定在 EventChannel 白名单内，避免渲染层订阅到无关通道。
    */
-  on(channel: string, cb: (...args: unknown[]) => void): () => void
+  on(channel: EventChannel, cb: (...args: unknown[]) => void): () => void
 }

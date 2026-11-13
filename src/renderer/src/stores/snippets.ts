@@ -29,11 +29,13 @@ export const useSnippetStore = defineStore('snippets', () => {
     return s
   }
 
-  /** 更新片段，就地替换并保持列表顺序 */
+  /**
+   * 更新片段：主进程 list 按 updatedAt 降序，被改动的项时间最新，
+   * 因此移到列表头部，保持与下一次全量拉取后的顺序一致。
+   */
   async function update(id: string, patch: SnippetPatch): Promise<Snippet> {
     const s = await window.api.snippet.update(id, patch)
-    const i = snippets.value.findIndex((x) => x.id === id)
-    if (i !== -1) snippets.value[i] = s
+    snippets.value = [s, ...snippets.value.filter((x) => x.id !== id)]
     return s
   }
 
