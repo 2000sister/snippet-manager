@@ -1,16 +1,16 @@
 /* ===== 主题变量 ===== */
 :root {
-  --bg: #1e1e2e;
-  --bg-elevated: #2a2a3c;
-  --bg-hover: #313145;
-  --bg-active: #3a3a52;
-  --border: #3a3a52;
-  --text: #e4e4ef;
-  --text-dim: #9a9ab0;
-  --text-faint: #6a6a82;
-  --accent: #7c83ff;
-  --accent-soft: rgba(124, 131, 255, 0.15);
-  --danger: #ff6b6b;
+  --bg: #f5f6f8;
+  --bg-elevated: #ffffff;
+  --bg-hover: #f0f1f3;
+  --bg-active: #e4e6eb;
+  --border: #e5e7eb;
+  --text: #1f2329;
+  --text-dim: #5f6368;
+  --text-faint: #9aa0a8;
+  --accent: #4f46e5;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --danger: #dc2626;
   --radius: 10px;
   --mono: 'Cascadia Code', 'Fira Code', 'JetBrains Mono', Consolas, monospace;
 }

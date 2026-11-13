@@ -95,7 +95,7 @@ function createManagerWindow(): BrowserWindow {
     show: false,
     title: 'Snippet Manager',
     autoHideMenuBar: true,
-    backgroundColor: '#1e1e2e',
+    backgroundColor: '#ffffff',
     icon: resolveIcon(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

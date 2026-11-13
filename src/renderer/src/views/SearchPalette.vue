@@ -170,15 +170,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .palette {
-  /* height 减去上下 margin（各 12px），避免 100%+margin 溢出窗口导致底部 footer 被裁 */
-  height: calc(100% - 24px);
-  margin: 12px;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated);
-  border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(0, 0, 0, 0.15);
   overflow: hidden;
 }
 

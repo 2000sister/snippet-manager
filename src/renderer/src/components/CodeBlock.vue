@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import hljs from 'highlight.js/lib/common'
-import 'highlight.js/styles/github-dark.css'
+import 'highlight.js/styles/github.css'
 
 const props = defineProps<{
   code: string
@@ -41,7 +41,7 @@ function escapeHtml(s: string): string {
 .code-block {
   margin: 0;
   padding: 12px 14px;
-  background: #0d1117;
+  background: #f6f8fa;
   border-radius: 8px;
   overflow: auto;
   font-family: var(--mono);

@@ -508,7 +508,7 @@ onBeforeUnmount(() => {
 .code-area {
   flex: 1;
   padding: 12px 14px;
-  background: #0d1117;
+  background: #f6f8fa;
   border: 1px solid var(--border);
   border-radius: 8px;
   font-family: var(--mono);
@@ -561,6 +561,6 @@ onBeforeUnmount(() => {
   border-color: var(--danger);
 }
 .btn--danger:hover {
-  background: rgba(255, 107, 107, 0.12);
+  background: rgba(220, 38, 38, 0.08);
 }
 </style>
