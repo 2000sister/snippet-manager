@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
           >
             {{ isEditing ? '保存修改' : '创建片段' }}
           </button>
-          <button v-if="isEditing" class="btn btn--danger" @click="remove">
+          <button v-if="isEditing" class="btn btn--danger" :disabled="saving" @click="remove">
             删除
           </button>
           <button class="btn" @click="startNew">清空</button>

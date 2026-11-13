@@ -1,7 +1,8 @@
 import { app } from 'electron'
 import { promises as fs } from 'fs'
-import { dirname, join } from 'path'
+import { basename, dirname, join } from 'path'
 import { randomUUID } from 'crypto'
+import { writeJsonAtomic } from './atomic-write'
 import type {
   Snippet,
   SnippetInput,
@@ -15,7 +16,8 @@ import type {
  * 设计思路：
  * - 采用「内存缓存 + 写穿」策略：启动时一次性读入内存，CRUD 直接操作缓存，
  *   修改后异步写回磁盘，兼顾读取性能与持久化。
- * - 写入采用「临时文件 + rename」原子写，避免写入中途崩溃导致文件损坏。
+ * - 写入采用「临时文件 + rename」原子写（见 atomic-write），避免写入中途崩溃导致文件损坏。
+ * - 内存提交以「落盘成功」为前提：写失败时缓存保持旧值，不会出现「界面显示已保存、磁盘没落」的假一致。
  */
 
 /** 存储文件路径（懒求值，确保 app 已加载） */
@@ -23,37 +25,108 @@ function storeFile(): string {
   return join(app.getPath('userData'), 'snippets.json')
 }
 
-/** 默认空存储 */
-const EMPTY: StoreData = { version: 1, snippets: [] }
+/** 默认空存储；每次取用都新建，避免调用方原地改动共享数组 */
+function emptyStore(): StoreData {
+  return { version: 1, snippets: [] }
+}
 
 /** 内存缓存，启动后由 initStore 填充 */
 let cache: StoreData | null = null
 
+/** 串行写队列：保证任意时刻只有一次落盘在飞，且按调用顺序完成 */
+let writeChain: Promise<void> = Promise.resolve()
+
+/** 确保缓存已填充（懒加载） */
+async function ensureCache(): Promise<StoreData> {
+  if (!cache) cache = await readStore()
+  return cache
+}
+
 /**
- * 从磁盘读取存储；文件不存在或解析失败时返回空存储。
- * 思路：容错读取，保证首次启动或文件损坏时不致崩溃。
+ * 读取存储；文件不存在（首次启动）返回空库；内容损坏时先备份留证再以空库启动。
+ * 思路：首次启动的「没有文件」与真实的「文件坏了」必须区分开 ——
+ * 前者静默走默认值，后者绝不能静默丢弃用户数据，必须改名留证并留下可见日志。
  */
 async function readStore(): Promise<StoreData> {
+  const file = storeFile()
   try {
-    const raw = await fs.readFile(storeFile(), 'utf-8')
+    const raw = await fs.readFile(file, 'utf-8')
     const data = JSON.parse(raw) as Partial<StoreData>
-    if (!data || !Array.isArray(data.snippets)) return { ...EMPTY }
+    if (!data || !Array.isArray(data.snippets)) throw new Error('invalid store shape')
     return { version: data.version ?? 1, snippets: data.snippets }
-  } catch {
-    return { ...EMPTY }
+  } catch (err) {
+    // ENOENT = 首次启动的正常路径，不算损坏：直接空库，不备份、不打 error
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return emptyStore()
+
+    // 坏文件：改名为 snippets.corrupt-<时间戳>.json 留在同目录，供用户/后续排查找回
+    const corrupt = join(
+      dirname(file),
+      `${basename(file, '.json')}.corrupt-${Date.now()}.json`
+    )
+    let corruptName = '<备份失败>'
+    try {
+      await fs.rename(file, corrupt)
+      corruptName = basename(corrupt)
+    } catch (renameErr) {
+      // 备份失败不阻断启动，但要把失败本身也记下来
+      console.error('[store] snippets.json 损坏文件备份失败：', renameErr)
+    }
+    console.error(
+      `[store] snippets.json 解析失败，已备份为 ${corruptName}，本次以空库启动`
+    )
+    return emptyStore()
   }
 }
 
 /**
- * 原子写回磁盘：先写临时文件，再 rename 覆盖目标文件。
- * 思路：同文件系统上 rename 是原子操作，可避免「写到一半」的损坏态。
+ * 覆盖前留一手：目标文件已存在时先复制一份 snippets.json.bak。
+ * 思路：原子写只保证「不出现半截文件」，但无法防住「一次错误写入覆盖掉好数据」；
+ * 备份失败只告警不阻断，避免因备份问题导致正常保存也失败。
  */
+async function backupStore(file: string): Promise<void> {
+  try {
+    await fs.copyFile(file, `${file}.bak`)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn('[store] snippets.json 备份失败（继续写入）：', err)
+    }
+  }
+}
+
+/** 落盘：先留备份，再走原子写 */
 async function writeStore(data: StoreData): Promise<void> {
   const file = storeFile()
-  const tmp = `${file}.tmp`
-  await fs.mkdir(dirname(file), { recursive: true })
-  await fs.writeFile(tmp, JSON.stringify(data, null, 2), 'utf-8')
-  await fs.rename(tmp, file)
+  await backupStore(file)
+  await writeJsonAtomic(file, data)
+}
+
+/**
+ * 写穿：把给定数据快照排进串行队列并落盘。
+ *
+ * 为什么快照必须在「入队时」同步捕获：
+ * 队列是异步的，若等真正执行时才读全局 cache，后一次写会带上「前一次写之后」的内存变化，
+ * 两次写的顺序语义就错乱了。这里当场做一次浅复制（Snippet 对象只整体替换、不原地改）。
+ *
+ * 为什么链条用 catch 吞错：
+ * flush 返回的 promise 必须把真实失败传给调用方（写失败不能改内存），
+ * 但队列本身要继续可用，否则一次失败会让后续所有写入连锁 reject。
+ */
+function flush(data: StoreData): Promise<void> {
+  const snapshot: StoreData = { version: data.version, snippets: [...data.snippets] }
+  const pending = writeChain.then(() => writeStore(snapshot))
+  writeChain = pending.catch(() => {})
+  return pending
+}
+
+/**
+ * 提交片段变更：先把新数组落盘，成功后才写回内存。
+ * 为什么顺序不能反：先改内存再落盘时，一旦写失败，内存里已经是「磁盘上不存在」的状态，
+ * 界面照常显示成功，重启后数据丢失。
+ */
+async function commitSnippets(next: Snippet[]): Promise<void> {
+  const current = await ensureCache()
+  await flush({ version: current.version, snippets: next })
+  current.snippets = next
 }
 
 /** 应用启动时调用：读入内存缓存 */
@@ -61,20 +134,15 @@ export async function initStore(): Promise<void> {
   cache = await readStore()
 }
 
-/** 写穿：把当前缓存落盘 */
-async function flush(): Promise<void> {
-  if (cache) await writeStore(cache)
-}
-
 /** 返回全部片段（按更新时间降序，便于渲染层默认展示） */
 export async function listSnippets(): Promise<Snippet[]> {
-  if (!cache) cache = await readStore()
-  return [...cache.snippets].sort((a, b) => b.updatedAt - a.updatedAt)
+  const current = await ensureCache()
+  return [...current.snippets].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
-/** 新建片段：补全 id 与时间戳后写入缓存并落盘 */
+/** 新建片段：补全 id 与时间戳，落盘成功后才进入缓存 */
 export async function createSnippet(input: SnippetInput): Promise<Snippet> {
-  if (!cache) cache = await readStore()
+  const current = await ensureCache()
   const now = Date.now()
   const snippet: Snippet = {
     id: randomUUID(),
@@ -86,34 +154,42 @@ export async function createSnippet(input: SnippetInput): Promise<Snippet> {
     createdAt: now,
     updatedAt: now
   }
-  cache.snippets.push(snippet)
-  await flush()
+  await commitSnippets([...current.snippets, snippet])
   return snippet
 }
 
-/** 更新片段：合并补丁并刷新 updatedAt；找不到则抛错 */
+/**
+ * 更新片段：按白名单逐字段合并补丁并刷新 updatedAt；找不到则抛错。
+ * 思路：不把补丁整体展开后合并，避免运行时传入的额外字段（如伪造的 id / createdAt）混进存储。
+ */
 export async function updateSnippet(
   id: string,
   patch: SnippetPatch
 ): Promise<Snippet> {
-  if (!cache) cache = await readStore()
-  const idx = cache.snippets.findIndex((s) => s.id === id)
+  const current = await ensureCache()
+  const idx = current.snippets.findIndex((s) => s.id === id)
   if (idx === -1) throw new Error(`Snippet not found: ${id}`)
+  const prev = current.snippets[idx]
   const updated: Snippet = {
-    ...cache.snippets[idx],
-    ...patch,
-    id, // 防止 patch 篡改 id
+    id: prev.id, // 只读：不接受外部改写
+    title: patch.title ?? prev.title,
+    language: patch.language ?? prev.language,
+    tags: patch.tags ?? prev.tags,
+    // 渲染层用「属性存在、值为 undefined」表达「清空说明」，故必须用 in 判断而非 ??
+    description: 'description' in patch ? patch.description : prev.description,
+    content: patch.content ?? prev.content,
+    createdAt: prev.createdAt, // 只读：不接受外部改写
     updatedAt: Date.now()
   }
-  cache.snippets[idx] = updated
-  await flush()
+  const next = [...current.snippets]
+  next[idx] = updated
+  await commitSnippets(next)
   return updated
 }
 
-/** 删除片段；找不到则忽略 */
+/** 删除片段；找不到则忽略（不写盘，保持幂等） */
 export async function removeSnippet(id: string): Promise<void> {
-  if (!cache) cache = await readStore()
-  const before = cache.snippets.length
-  cache.snippets = cache.snippets.filter((s) => s.id !== id)
-  if (cache.snippets.length !== before) await flush()
+  const current = await ensureCache()
+  if (!current.snippets.some((s) => s.id === id)) return
+  await commitSnippets(current.snippets.filter((s) => s.id !== id))
 }
