@@ -18,6 +18,7 @@ const { snippets } = storeToRefs(store)
 const query = ref('')
 const selectedIndex = ref(0)
 const inputEl = ref<HTMLInputElement | null>(null)
+const listRef = ref<HTMLUListElement | null>(null)
 const copied = ref<string | null>(null)
 let hideTimer: ReturnType<typeof setTimeout> | null = null
 let offShown: (() => void) | null = null
@@ -32,6 +33,22 @@ const selected = computed(() => results.value[selectedIndex.value] ?? null)
 // 查询变化时重置选中到首项
 watch(query, () => {
   selectedIndex.value = 0
+})
+
+// 结果收缩收口：数据变更重载后列表可能变短，索引需回到合法范围
+watch(results, (list) => {
+  const last = list.length - 1
+  if (selectedIndex.value > last) selectedIndex.value = Math.max(0, last)
+})
+
+// 选中项滚动跟随（block: nearest 保证已可见时不跳动）
+watch(selectedIndex, (i) => {
+  nextTick(() => {
+    // 空态占位项不是片段，只有存在结果时才滚动
+    if (!results.value.length) return
+    const el = listRef.value?.children[i] as HTMLElement | undefined
+    el?.scrollIntoView({ block: 'nearest' })
+  })
 })
 
 /** 复制选中片段正文到剪贴板，短暂提示后隐藏窗口 */
@@ -49,12 +66,14 @@ async function copySelected(): Promise<void> {
 
 /** 键盘导航：↑↓ 选择、Enter 复制、Esc 关闭、Ctrl+, 打开管理窗 */
 function onKeydown(e: KeyboardEvent): void {
+  // 中文等 IME 组合态下，Enter 用于确认候选词，不能被当成"复制并关窗"
+  if (e.isComposing) return
   switch (e.key) {
     case 'ArrowDown':
       e.preventDefault()
-      selectedIndex.value = Math.min(
-        selectedIndex.value + 1,
-        results.value.length - 1
+      selectedIndex.value = Math.max(
+        0,
+        Math.min(selectedIndex.value + 1, results.value.length - 1)
       )
       break
     case 'ArrowUp':
@@ -81,6 +100,11 @@ onMounted(async () => {
   await store.load()
   // 监听主进程的窗口唤起事件：清空输入并聚焦
   offShown = window.api.on('search:shown', () => {
+    // 上次复制后的隐藏定时器必须作废，否则再次唤起会被它打断
+    if (hideTimer) {
+      clearTimeout(hideTimer)
+      hideTimer = null
+    }
     query.value = ''
     selectedIndex.value = 0
     copied.value = null
@@ -90,12 +114,15 @@ onMounted(async () => {
   offChanged = window.api.on('snippets:changed', () => {
     store.load()
   })
+  // 键盘监听挂在 window 级：焦点离开输入框后（点过列表/预览区）↑↓/Enter/Esc 仍然可用
+  window.addEventListener('keydown', onKeydown)
   nextTick(() => inputEl.value?.focus())
 })
 
 onBeforeUnmount(() => {
   offShown?.()
   offChanged?.()
+  window.removeEventListener('keydown', onKeydown)
   if (hideTimer) clearTimeout(hideTimer)
 })
 </script>
@@ -115,13 +142,12 @@ onBeforeUnmount(() => {
         class="palette__input"
         placeholder="搜索代码片段…  回车复制  Esc 关闭"
         spellcheck="false"
-        @keydown="onKeydown"
       />
       <span v-if="copied" class="palette__toast">已复制：{{ copied }}</span>
     </div>
 
     <div class="palette__body">
-      <ul v-if="results.length" class="palette__list">
+      <ul v-if="results.length" ref="listRef" class="palette__list">
         <li
           v-for="(r, i) in results"
           :key="r.snippet.id"
