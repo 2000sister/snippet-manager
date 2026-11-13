@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron'
+import { app } from 'electron'
 import { initStore } from './store'
 import { registerIpc } from './ipc'
 import { registerSearchShortcut, unregisterAll } from './shortcut'
@@ -31,33 +31,6 @@ if (!gotLock) {
     await registerSearchShortcut()
     createTray()
     ensureWindows() // 预创建（隐藏态），加快首次唤起
-
-    // === 临时：截图搜索窗验证 footer 可见，验证后移除 ===
-    const wins = BrowserWindow.getAllWindows()
-    await Promise.all(
-      wins.map(
-        (w) =>
-          new Promise<void>((resolve) => {
-            if (w.webContents.isLoading()) {
-              w.webContents.once('did-finish-load', () => resolve())
-            } else {
-              resolve()
-            }
-          })
-      )
-    )
-    const sch = wins.find((w) => w.webContents.getURL().includes('search'))
-    if (sch) {
-      sch.show()
-      await new Promise((r) => setTimeout(r, 1500))
-      const img = await sch.webContents.capturePage()
-      require('fs').writeFileSync('search-shot.png', img.toPNG())
-      console.log('[SHOT_SAVED]')
-      sch.hide()
-    } else {
-      console.log('[NO_SEARCH_WIN]', wins.map((w) => w.webContents.getURL()))
-    }
-    app.quit()
   })
 
   // 退出前注销全局快捷键
