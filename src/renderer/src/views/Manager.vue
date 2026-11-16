@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSnippetStore } from '../stores/snippets'
 import SettingsPanel from '../components/SettingsPanel.vue'
+import { SNIPPET_LANGUAGES } from '@shared/types'
 import type { Snippet, SnippetInput, SnippetLanguage } from '@shared/types'
 
 /**
@@ -15,24 +16,6 @@ import type { Snippet, SnippetInput, SnippetLanguage } from '@shared/types'
 
 const store = useSnippetStore()
 const { snippets } = storeToRefs(store)
-
-/** 语言选项（与 shared 类型保持一致） */
-const LANGS: SnippetLanguage[] = [
-  'plaintext',
-  'json',
-  'javascript',
-  'typescript',
-  'yaml',
-  'xml',
-  'html',
-  'css',
-  'scss',
-  'bash',
-  'sql',
-  'python',
-  'go',
-  'markdown'
-]
 
 // —— 设置面板 ——
 const showSettings = ref(false)
@@ -49,6 +32,8 @@ const tagInput = ref('')
 const saving = ref(false)
 const savedMsg = ref<string | null>(null)
 let savedTimer: ReturnType<typeof setTimeout> | null = null
+const errMsg = ref<string | null>(null)
+let errTimer: ReturnType<typeof setTimeout> | null = null
 let offChanged: (() => void) | null = null
 
 /** 生成空白表单 */
@@ -131,6 +116,23 @@ function flashSaved(msg: string): void {
   }, 1500)
 }
 
+/**
+ * 短暂显示失败提示，3s 后自动消失。
+ * 思路：IPC 失败会被 Electron 包一层 "Error invoking remote method '...':"，
+ * 这里剥掉前缀，只留主进程写的中文业务消息，用户才能看懂到底哪里不合法。
+ */
+function flashError(err: unknown): void {
+  const raw = err instanceof Error ? err.message : String(err)
+  errMsg.value = raw.replace(
+    /^Error invoking remote method '[^']+': (?:\w*Error: )?/,
+    ''
+  )
+  if (errTimer) clearTimeout(errTimer)
+  errTimer = setTimeout(() => {
+    errMsg.value = null
+  }, 3000)
+}
+
 /** 保存：新建或更新，落库后同步 store */
 async function save(): Promise<void> {
   if (!form.value.title.trim() || saving.value) return
@@ -154,7 +156,11 @@ async function save(): Promise<void> {
       editingId.value = created.id
       flashSaved('已创建')
     }
+  } catch (err) {
+    // 保存失败不能静默：主进程侧拒绝（如超长、语言非法、落盘失败）要看得见
+    flashError(err)
   } finally {
+    // 无论成败都必须复位，否则按钮永久禁用、用户无法重试
     saving.value = false
   }
 }
@@ -163,7 +169,13 @@ async function save(): Promise<void> {
 async function remove(): Promise<void> {
   if (!editingId.value) return
   if (!confirm('确认删除该片段？此操作不可撤销。')) return
-  await store.remove(editingId.value)
+  try {
+    await store.remove(editingId.value)
+  } catch (err) {
+    // 删除失败时保留当前编辑态，不能跳到空白表单让用户以为已经删掉了
+    flashError(err)
+    return
+  }
   startNew()
 }
 
@@ -196,6 +208,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   offChanged?.()
   if (savedTimer) clearTimeout(savedTimer)
+  if (errTimer) clearTimeout(errTimer)
 })
 </script>
 
@@ -222,7 +235,7 @@ onBeforeUnmount(() => {
           />
           <select v-model="filterLang" class="filter__select">
             <option value="all">全部语言</option>
-            <option v-for="l in LANGS" :key="l" :value="l">{{ l }}</option>
+            <option v-for="l in SNIPPET_LANGUAGES" :key="l" :value="l">{{ l }}</option>
           </select>
           <select
             v-model="filterTag"
@@ -269,7 +282,7 @@ onBeforeUnmount(() => {
           <div class="field">
             <label>语言</label>
             <select v-model="form.language">
-              <option v-for="l in LANGS" :key="l" :value="l">{{ l }}</option>
+              <option v-for="l in SNIPPET_LANGUAGES" :key="l" :value="l">{{ l }}</option>
             </select>
           </div>
           <div class="field field--tags">
@@ -327,6 +340,7 @@ onBeforeUnmount(() => {
           </button>
           <button class="btn" @click="startNew">清空</button>
           <span v-if="savedMsg" class="saved-toast">{{ savedMsg }}</span>
+          <span v-if="errMsg" class="saved-toast saved-toast--error">{{ errMsg }}</span>
         </div>
       </section>
     </div>
@@ -569,5 +583,9 @@ onBeforeUnmount(() => {
 }
 .btn--danger:hover {
   background: rgba(220, 38, 38, 0.08);
+}
+.saved-toast--error {
+  color: var(--danger);
+  background: transparent;
 }
 </style>

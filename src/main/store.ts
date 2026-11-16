@@ -3,6 +3,7 @@ import { promises as fs } from 'fs'
 import { basename, dirname, join } from 'path'
 import { randomUUID } from 'crypto'
 import { writeJsonAtomic } from './atomic-write'
+import { isSnippetLanguage } from './validate'
 import type {
   Snippet,
   SnippetInput,
@@ -43,9 +44,43 @@ async function ensureCache(): Promise<StoreData> {
 }
 
 /**
+ * 逐条规范化存储里的片段记录。
+ * 思路：磁盘上的 JSON 可能被手改、被旧版本写坏、或混进非对象元素。
+ * 结构上「有 id 就还能用」——缺字段用安全默认值补全；连 id 都没有则无法寻址，只能丢弃。
+ * 返回 null 表示这条记录无法识别，由调用方统计丢弃数量。
+ */
+function normalizeSnippet(raw: unknown): Snippet | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.id !== 'string' || !r.id) return null
+  const createdAt =
+    typeof r.createdAt === 'number' && Number.isFinite(r.createdAt)
+      ? r.createdAt
+      : Date.now()
+  const updatedAt =
+    typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt)
+      ? r.updatedAt
+      : createdAt
+  return {
+    id: r.id,
+    title: typeof r.title === 'string' ? r.title : '',
+    language: isSnippetLanguage(r.language) ? r.language : 'plaintext',
+    tags: Array.isArray(r.tags)
+      ? r.tags.filter((t): t is string => typeof t === 'string')
+      : [],
+    description: typeof r.description === 'string' ? r.description : undefined,
+    content: typeof r.content === 'string' ? r.content : '',
+    createdAt,
+    updatedAt
+  }
+}
+
+/**
  * 读取存储；文件不存在（首次启动）返回空库；内容损坏时先备份留证再以空库启动。
  * 思路：首次启动的「没有文件」与真实的「文件坏了」必须区分开 ——
  * 前者静默走默认值，后者绝不能静默丢弃用户数据，必须改名留证并留下可见日志。
+ * 而「文件能解析但个别记录不像片段」属于局部脏数据，只跳过那几条并告警，
+ * 不能升级成整库损坏（那会把用户其余正常片段一起挪走）。
  */
 async function readStore(): Promise<StoreData> {
   const file = storeFile()
@@ -53,7 +88,19 @@ async function readStore(): Promise<StoreData> {
     const raw = await fs.readFile(file, 'utf-8')
     const data = JSON.parse(raw) as Partial<StoreData>
     if (!data || !Array.isArray(data.snippets)) throw new Error('invalid store shape')
-    return { version: data.version ?? 1, snippets: data.snippets }
+
+    const snippets: Snippet[] = []
+    let dropped = 0
+    for (const entry of data.snippets as unknown[]) {
+      const snippet = normalizeSnippet(entry)
+      if (snippet) snippets.push(snippet)
+      else dropped += 1
+    }
+    if (dropped > 0) {
+      console.warn(`[store] 读取到 ${dropped} 条无法识别的片段记录，已跳过`)
+    }
+
+    return { version: data.version ?? 1, snippets }
   } catch (err) {
     // ENOENT = 首次启动的正常路径，不算损坏：直接空库，不备份、不打 error
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return emptyStore()

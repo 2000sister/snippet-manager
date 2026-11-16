@@ -31,6 +31,19 @@ function resolveIcon(): string {
 }
 
 /**
+ * 加固窗口：禁止页面发起导航、禁止新开窗口、禁止挂载 webview。
+ * 意义：把文件拖进窗口时 Chromium 会默认导航到 file://，而窗口的 close 被
+ * 「隐藏而非销毁」策略拦截，一旦导航成功用户只能重启应用才能恢复。
+ * 本应用两个窗口都只应停留在自己那份渲染入口上，故一刀切拒绝所有导航。
+ */
+function hardenWebContents(win: BrowserWindow): void {
+  const { webContents } = win
+  webContents.on('will-navigate', (e) => e.preventDefault())
+  webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  webContents.on('will-attach-webview', (e) => e.preventDefault())
+}
+
+/**
  * 加载渲染入口，按 hash 路由到不同视图。
  * - 开发：从 electron-vite 注入的 ELECTRON_RENDERER_URL 加载（HMR）。
  * - 生产：从打包产物 out/renderer/index.html 加载。
@@ -65,6 +78,8 @@ function createSearchWindow(): BrowserWindow {
     }
   })
 
+  // 先加固再加载：防护必须在页面获得执行机会前就位
+  hardenWebContents(win)
   loadRenderer(win, 'search')
 
   // 失焦自动隐藏（保留窗口实例，重开极快）
@@ -105,6 +120,8 @@ function createManagerWindow(): BrowserWindow {
     }
   })
 
+  // 先加固再加载：防护必须在页面获得执行机会前就位
+  hardenWebContents(win)
   loadRenderer(win, 'manager')
 
   // 关闭即隐藏（托盘常驻应用），真正退出时由 appState.isQuitting 放行

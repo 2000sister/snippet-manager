@@ -10,6 +10,7 @@ import { getSettings, updateSettings } from './settings'
 import { tryRegisterShortcut } from './shortcut'
 import { refreshTrayMenu } from './tray'
 import { hideSearchWindow, showManagerWindow } from './windows'
+import { assertSnippetInput, assertSnippetPatch } from './validate'
 import type { Settings, SnippetInput, SnippetPatch } from '../shared/types'
 
 /**
@@ -42,12 +43,17 @@ export function registerIpc(): void {
   ipcMain.handle('snippet:list', () => listSnippets())
 
   ipcMain.handle('snippet:create', async (e, input: SnippetInput) => {
+    // 渲染层传来的只是「声称的类型」，运行时必须自己校验一遍
+    assertSnippetInput(input)
     const s = await createSnippet(input)
     broadcastSnippetsChanged(e.sender)
     return s
   })
 
   ipcMain.handle('snippet:update', async (e, id: string, patch: SnippetPatch) => {
+    // id 非法时不必走 store，直接拒绝，避免落进「找不到片段」的模糊错误
+    if (typeof id !== 'string' || !id) throw new Error('片段 id 非法')
+    assertSnippetPatch(patch)
     const s = await updateSnippet(id, patch)
     broadcastSnippetsChanged(e.sender)
     return s
@@ -60,6 +66,8 @@ export function registerIpc(): void {
 
   // —— 剪贴板 ——
   ipcMain.handle('clipboard:copy', (_e, text: string) => {
+    // 不做长度限制：复制长文本是合法场景，只挡住非字符串（会静默写成 "undefined"）
+    if (typeof text !== 'string') throw new Error('剪贴板内容必须是字符串')
     clipboard.writeText(text)
   })
 

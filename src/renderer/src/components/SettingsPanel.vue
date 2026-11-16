@@ -113,7 +113,7 @@ function onKeydown(e: KeyboardEvent): void {
 /** 去掉 IPC 错误前缀，只留主进程抛出的业务消息 */
 function toMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
-  return raw.replace(/^Error invoking remote method '[^']+': (?:\w+Error: )?/, '')
+  return raw.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '')
 }
 
 /** 保存快捷键：主进程「先绑后写」，绑不上会抛错，此处必须展示出来 */

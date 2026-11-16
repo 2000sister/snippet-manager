@@ -5,22 +5,29 @@
  * 三端引用同一份类型，避免结构漂移与手写重复类型。
  */
 
-/** 支持的语言枚举：用于语言选择器与 highlight.js 高亮注册 */
-export type SnippetLanguage =
-  | 'plaintext'
-  | 'json'
-  | 'javascript'
-  | 'typescript'
-  | 'yaml'
-  | 'xml'
-  | 'html'
-  | 'css'
-  | 'scss'
-  | 'bash'
-  | 'sql'
-  | 'python'
-  | 'go'
-  | 'markdown'
+/**
+ * 支持的语言清单：用于语言选择器与 highlight.js 高亮注册。
+ * 运行时校验与 UI 下拉共用同一份，避免「类型 + 数组」双份维护导致的漂移。
+ */
+export const SNIPPET_LANGUAGES = [
+  'plaintext',
+  'json',
+  'javascript',
+  'typescript',
+  'yaml',
+  'xml',
+  'html',
+  'css',
+  'scss',
+  'bash',
+  'sql',
+  'python',
+  'go',
+  'markdown'
+] as const
+
+/** 语言枚举：由上面的常量数组派生，取值只在此处维护一份 */
+export type SnippetLanguage = (typeof SNIPPET_LANGUAGES)[number]
 
 /** 单个代码片段 */
 export interface Snippet {
