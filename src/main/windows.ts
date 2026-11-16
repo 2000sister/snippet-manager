@@ -24,11 +24,37 @@ const isDev = !app.isPackaged
  * 加固窗口：禁止页面发起导航、禁止新开窗口、禁止挂载 webview。
  * 意义：把文件拖进窗口时 Chromium 会默认导航到 file://，而窗口的 close 被
  * 「隐藏而非销毁」策略拦截，一旦导航成功用户只能重启应用才能恢复。
- * 本应用两个窗口都只应停留在自己那份渲染入口上，故一刀切拒绝所有导航。
+ * 本应用两个窗口都只应停留在自己那份渲染入口上，故默认拒绝所有导航。
+ *
+ * 唯一的例外是开发态的渲染入口自身：Vite 的 full-reload（改 index.html 或在
+ * DevTools 按 Ctrl+R）走的是 location.reload()，会被 will-navigate 当作导航拦掉，
+ * 表现为页面不再刷新、只能重启 npm run dev。故开发态放行与入口同源的 URL；
+ * 重载后 URL 仍带 #search / #manager hash，故用前缀比对即可覆盖。
+ * 生产态没有 ELECTRON_RENDERER_URL，devRendererUrl 为空，拦截逻辑保持原样。
  */
+/**
+ * 判断两个 URL 是否同源。
+ * 为什么不用 startsWith：`http://localhost:5173` 作为前缀同样会匹配
+ * `http://localhost:51730` 与 `http://localhost:5173.evil.com`，放行范围比预期大。
+ * 非法 URL 一律返回 false —— 失败时倒向拦截，而不是倒向放行。
+ */
+function isSameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin
+  } catch {
+    return false
+  }
+}
+
 function hardenWebContents(win: BrowserWindow): void {
   const { webContents } = win
-  webContents.on('will-navigate', (e) => e.preventDefault())
+  // 只在开发态取入口 URL：打包版即使被人为注入该环境变量，也不应放宽导航限制
+  const devRendererUrl = isDev ? process.env['ELECTRON_RENDERER_URL'] : undefined
+
+  webContents.on('will-navigate', (e, url) => {
+    if (devRendererUrl && isSameOrigin(url, devRendererUrl)) return
+    e.preventDefault()
+  })
   webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   webContents.on('will-attach-webview', (e) => e.preventDefault())
 }
