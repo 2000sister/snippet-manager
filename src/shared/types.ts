@@ -100,6 +100,8 @@ export interface ExportResult {
 export interface Settings {
   /** 全局唤起搜索窗的快捷键，Electron Accelerator 字符串 */
   searchShortcut: string
+  /** 复制片段后是否保留搜索窗（默认 false：复制即关窗） */
+  keepOpenAfterCopy: boolean
 }
 
 /** 搜索结果：片段 + 得分，便于排序与调试 */

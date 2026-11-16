@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, nextTick } from 'vue'
 
 /**
- * 设置面板 —— 目前只有「唤起快捷键」一项
+ * 设置面板 —— 「唤起快捷键」与「复制后保留搜索窗」
  *
  * 设计思路（F2）：快捷键由用户在面板里重新录制，保存即生效；
  * 保存失败必须把主进程抛回的错误显示在面板内（D3 的用户可见化落点），
@@ -17,6 +17,7 @@ const emit = defineEmits<{ close: [] }>()
 const DEFAULT_SHORTCUT = 'Ctrl+Shift+Space'
 
 const currentShortcut = ref('')
+const keepOpen = ref(false)
 const draft = ref('')
 const recording = ref(false)
 const saving = ref(false)
@@ -35,10 +36,12 @@ function flash(msg: string): void {
   }, 1500)
 }
 
-/** 从主进程读取当前生效的快捷键 */
+/** 从主进程读取当前生效的设置（快捷键 + 复制后保留窗口） */
 async function load(): Promise<void> {
   try {
-    currentShortcut.value = (await window.api.settings.get()).searchShortcut
+    const s = await window.api.settings.get()
+    currentShortcut.value = s.searchShortcut
+    keepOpen.value = s.keepOpenAfterCopy
   } catch (err) {
     error.value = toMessage(err)
   }
@@ -137,10 +140,29 @@ async function save(accelerator: string): Promise<void> {
   }
 }
 
+/** 切换「复制后保留搜索窗」：勾选即保存，失败回滚复选框并显示原因 */
+async function toggleKeepOpen(e: Event): Promise<void> {
+  const next = (e.target as HTMLInputElement).checked
+  const prev = keepOpen.value
+  keepOpen.value = next
+  saving.value = true
+  error.value = null
+  try {
+    const s = await window.api.settings.update({ keepOpenAfterCopy: next })
+    keepOpen.value = s.keepOpenAfterCopy
+    flash('已保存')
+  } catch (err) {
+    // 保存失败必须回滚，否则界面显示与磁盘不一致
+    keepOpen.value = prev
+    error.value = toMessage(err)
+  } finally {
+    saving.value = false
+  }
+}
+
 onMounted(() => {
   void load()
 })
-
 onBeforeUnmount(() => {
   if (flashTimer) clearTimeout(flashTimer)
 })
@@ -188,6 +210,19 @@ onBeforeUnmount(() => {
         </button>
         <span v-if="flashMsg" class="settings-panel__flash">{{ flashMsg }}</span>
       </div>
+
+      <label class="settings-panel__toggle">
+        <input
+          type="checkbox"
+          :checked="keepOpen"
+          :disabled="saving"
+          @change="toggleKeepOpen"
+        />
+        <span>复制片段后保留搜索窗</span>
+      </label>
+      <p class="settings-panel__hint">
+        开启后，在搜索面板回车复制不会关闭窗口，便于连续取用多个片段。
+      </p>
     </div>
   </div>
 </template>
@@ -262,6 +297,15 @@ onBeforeUnmount(() => {
 .settings-panel__hint {
   font-size: 12px;
   color: var(--text-faint);
+}
+/* 设置项开关行：复用面板已有的 flex 行布局思路，只补勾选所需的指针与间距 */
+.settings-panel__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
+  cursor: pointer;
 }
 .settings-panel__error {
   font-size: 12.5px;

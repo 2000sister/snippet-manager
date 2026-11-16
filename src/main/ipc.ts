@@ -175,6 +175,15 @@ export function registerIpc(): void {
   ipcMain.handle('settings:get', () => getSettings())
 
   ipcMain.handle('settings:update', async (_e, patch: Partial<Settings>) => {
+    // 「复制后保留窗口」是布尔开关：类型不合法直接拒绝，不能落到普通更新分支，
+    // 否则坏值（如字符串 "false"）会被原样落盘，重启后行为与面板勾选不一致。
+    if (
+      'keepOpenAfterCopy' in patch &&
+      typeof patch.keepOpenAfterCopy !== 'boolean'
+    ) {
+      throw new Error('“复制后保留窗口”必须是布尔值')
+    }
+
     // 字段存在但值不是字符串（如显式 undefined）必须在这里拒绝：
     // 否则会落到下面的普通更新分支，把 undefined 合并进 settings.json，
     // 而 JSON 序列化会直接丢弃该键，重启后快捷键静默回落默认值（D11）。
@@ -195,7 +204,7 @@ export function registerIpc(): void {
       return next
     }
 
-    // 不含 searchShortcut 的普通设置更新
+    // 不含 searchShortcut 的普通设置更新（含单独切换 keepOpenAfterCopy）
     return await updateSettings(patch)
   })
 }

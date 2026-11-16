@@ -20,6 +20,8 @@ const selectedIndex = ref(0)
 const inputEl = ref<HTMLInputElement | null>(null)
 const listRef = ref<HTMLUListElement | null>(null)
 const copied = ref<string | null>(null)
+/** 复制后是否保留搜索窗（设置面板可切换，默认 false = 复制即关窗） */
+const keepOpen = ref(false)
 let hideTimer: ReturnType<typeof setTimeout> | null = null
 let offShown: (() => void) | null = null
 let offChanged: (() => void) | null = null
@@ -51,6 +53,15 @@ watch(selectedIndex, (i) => {
   })
 })
 
+/** 读取「复制后保留窗口」设置；失败保持默认（关窗），不影响核心复制流程 */
+async function loadKeepOpen(): Promise<void> {
+  try {
+    keepOpen.value = (await window.api.settings.get()).keepOpenAfterCopy
+  } catch {
+    keepOpen.value = false
+  }
+}
+
 /** 复制选中片段正文到剪贴板，短暂提示后隐藏窗口 */
 async function copySelected(): Promise<void> {
   if (!selected.value) return
@@ -63,6 +74,13 @@ async function copySelected(): Promise<void> {
   }
   copied.value = selected.value.snippet.title
   if (hideTimer) clearTimeout(hideTimer)
+  if (keepOpen.value) {
+    // 保留窗口：只让「已复制」提示自行消失，不清空查询、不隐藏
+    hideTimer = setTimeout(() => {
+      copied.value = null
+    }, 1500)
+    return
+  }
   hideTimer = setTimeout(() => {
     window.api.window.hideSearch()
     copied.value = null
@@ -104,6 +122,7 @@ function onKeydown(e: KeyboardEvent): void {
 
 onMounted(async () => {
   await store.load()
+  await loadKeepOpen()
   // 监听主进程的窗口唤起事件：清空输入并聚焦
   offShown = window.api.on('search:shown', () => {
     // 上次复制后的隐藏定时器必须作废，否则再次唤起会被它打断
@@ -114,6 +133,8 @@ onMounted(async () => {
     query.value = ''
     selectedIndex.value = 0
     copied.value = null
+    // 用户可能刚在管理窗改过该开关，每次唤起重新读一次
+    void loadKeepOpen()
     nextTick(() => inputEl.value?.focus())
   })
   // 监听数据变更（其他窗口增删改后），保持搜索结果同步
