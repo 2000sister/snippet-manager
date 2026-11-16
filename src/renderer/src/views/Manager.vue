@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSnippetStore } from '../stores/snippets'
 import SettingsPanel from '../components/SettingsPanel.vue'
 import SnippetList from '../components/SnippetList.vue'
-import { SNIPPET_LANGUAGES } from '@shared/types'
+import SnippetEditor from '../components/SnippetEditor.vue'
 import type { Snippet, SnippetInput } from '@shared/types'
 
 /**
  * 管理窗 —— 片段的增删改查
  *
- * 布局：左侧筛选 + 列表（SnippetList 负责，点击只抛 select），右侧编辑表单。
- * 思路：编辑态基于本地 form 副本，保存时经 IPC 落库并同步 store；
- * 标签按回车或失焦追加，避免误触。
+ * 布局：左侧筛选 + 列表（SnippetList 负责，点击只抛 select），右侧编辑表单（SnippetEditor 负责）。
+ * 思路：本组件只做编排 —— 持有 store、当前编辑 id、给编辑器的初始表单值、提示条与撤销窗口；
+ * 表单内部状态（标签输入、Tab 缩进）归编辑器，保存经 IPC 落库并同步 store。
  */
 
 const store = useSnippetStore()
@@ -23,14 +23,14 @@ const showSettings = ref(false)
 
 // —— 编辑状态 ——
 const editingId = ref<string | null>(null)
+/** 交给编辑器的初始表单值：新建 / 编辑时整体换引用，编辑器 watch 命中即重新装载 */
 const form = ref<SnippetInput>(emptyForm())
-const tagInput = ref('')
 const saving = ref(false)
-const savedMsg = ref<string | null>(null)
-let savedTimer: ReturnType<typeof setTimeout> | null = null
-const errMsg = ref<string | null>(null)
-let errTimer: ReturnType<typeof setTimeout> | null = null
 let offChanged: (() => void) | null = null
+
+// —— 提示条（成功 / 失败共用一条，由编辑器渲染） ——
+const toast = ref<{ text: string; error: boolean } | null>(null)
+let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 // —— 删除撤销窗口 ——
 const undoItem = ref<Snippet | null>(null)
@@ -48,49 +48,46 @@ function emptyForm(): SnippetInput {
   }
 }
 
-/** 是否处于编辑已有片段状态（决定按钮文案与删除可用性） */
-const isEditing = computed(() => editingId.value !== null)
+/** 深拷贝一份表单值，供编辑器装载（tags 换新数组，避免与编辑器内的副本共享同一份 Proxy） */
+function cloneForm(src: SnippetInput): SnippetInput {
+  return {
+    title: src.title,
+    language: src.language,
+    tags: [...src.tags],
+    description: src.description ?? '',
+    content: src.content,
+    pinned: src.pinned ?? false
+  }
+}
 
-/** 开始新建：重置表单 */
+/** 开始新建：重置表单（编辑器内部状态由其装载钩子复位） */
 function startNew(): void {
   editingId.value = null
   form.value = emptyForm()
-  tagInput.value = ''
 }
 
 /** 开始编辑某个片段：装入表单副本 */
 function startEdit(s: Snippet): void {
   editingId.value = s.id
-  form.value = {
-    title: s.title,
-    language: s.language,
-    tags: [...s.tags],
-    description: s.description ?? '',
-    content: s.content,
-    pinned: s.pinned ?? false
-  }
-  tagInput.value = ''
+  form.value = cloneForm(s)
 }
 
-/** 添加标签（回车或失焦触发） */
-function addTag(): void {
-  const t = tagInput.value.trim()
-  if (t && !form.value.tags.includes(t)) form.value.tags.push(t)
-  tagInput.value = ''
-}
-
-/** 移除标签 */
-function removeTag(t: string): void {
-  form.value.tags = form.value.tags.filter((x) => x !== t)
+/**
+ * 短暂显示提示条：成功 1.5s、失败 3s 后自动消失。
+ * 思路：成功与失败共用同一个状态位，新提示直接顶掉旧的，避免两条同时挂在按钮行上。
+ */
+function flash(text: string, error: boolean, ms: number): void {
+  if (toastTimer) clearTimeout(toastTimer)
+  toast.value = { text, error }
+  toastTimer = setTimeout(() => {
+    toast.value = null
+    toastTimer = null
+  }, ms)
 }
 
 /** 短暂显示保存成功提示，1.5s 后自动消失 */
 function flashSaved(msg: string): void {
-  if (savedTimer) clearTimeout(savedTimer)
-  savedMsg.value = msg
-  savedTimer = setTimeout(() => {
-    savedMsg.value = null
-  }, 1500)
+  flash(msg, false, 1500)
 }
 
 /**
@@ -100,14 +97,11 @@ function flashSaved(msg: string): void {
  */
 function flashError(err: unknown): void {
   const raw = err instanceof Error ? err.message : String(err)
-  errMsg.value = raw.replace(
-    /^Error invoking remote method '[^']+': (?:\w*Error: )?/,
-    ''
+  flash(
+    raw.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, ''),
+    true,
+    3000
   )
-  if (errTimer) clearTimeout(errTimer)
-  errTimer = setTimeout(() => {
-    errMsg.value = null
-  }, 3000)
 }
 
 /** 启动诊断：本次读盘若有坏记录被跳过，必须让用户知道（数据可能不完整） */
@@ -151,28 +145,28 @@ async function exportAll(): Promise<void> {
   }
 }
 
-/** 保存：新建或更新，落库后同步 store */
-async function save(): Promise<void> {
-  if (!form.value.title.trim() || saving.value) return
+/** 保存：新建或更新，落库后同步 store（payload 由编辑器 submit 事件给出） */
+async function save(payload: SnippetInput): Promise<void> {
+  if (saving.value) return
   saving.value = true
   try {
-    // 注意：form 是 ref，form.value 被 Vue 深度代理为 reactive。
-    // tags 是 reactive 数组 Proxy，直接传给 IPC 会因无法 structured clone 而报错
-    // "An object could not be cloned."。这里用展开运算符解包成普通数组。
-    const payload: SnippetInput = {
-      title: form.value.title.trim(),
-      language: form.value.language,
-      tags: [...form.value.tags],
-      description: form.value.description?.trim() || undefined,
-      content: form.value.content,
+    // 注意：编辑器抛上来的 payload 虽已是普通对象，tags 仍再展开一次作为兜底 ——
+    // reactive 数组是 Proxy，直接传给 IPC 会因无法 structured clone 而报
+    // "An object could not be cloned."。
+    const input: SnippetInput = {
+      title: payload.title.trim(),
+      language: payload.language,
+      tags: [...payload.tags],
+      description: payload.description?.trim() || undefined,
+      content: payload.content,
       // 置顶走普通 create/update 通道：create 时直接落库为 true，update 时作为白名单字段合并
-      pinned: form.value.pinned ?? false
+      pinned: payload.pinned ?? false
     }
     if (editingId.value) {
-      await store.update(editingId.value, payload)
+      await store.update(editingId.value, input)
       flashSaved('已保存')
     } else {
-      const created = await store.create(payload)
+      const created = await store.create(input)
       editingId.value = created.id
       flashSaved('已创建')
     }
@@ -230,26 +224,6 @@ async function undoDelete(): Promise<void> {
   }
 }
 
-/**
- * 代码编辑区 Tab 缩进：插入两个空格并保持光标位置。
- * 思路：拦截 Tab 默认的焦点切换行为，改为在光标处插入缩进。
- */
-function onContentKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Tab') {
-    e.preventDefault()
-    const el = e.target as HTMLTextAreaElement
-    const start = el.selectionStart
-    const end = el.selectionEnd
-    form.value.content =
-      form.value.content.slice(0, start) +
-      '  ' +
-      form.value.content.slice(end)
-    nextTick(() => {
-      el.selectionStart = el.selectionEnd = start + 2
-    })
-  }
-}
-
 onMounted(() => {
   store.load()
   // 读盘被跳过坏记录时，打包态用户看不到 DevTools 日志，必须由 UI 告知
@@ -260,8 +234,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   offChanged?.()
-  if (savedTimer) clearTimeout(savedTimer)
-  if (errTimer) clearTimeout(errTimer)
+  if (toastTimer) clearTimeout(toastTimer)
   if (undoTimer) clearTimeout(undoTimer)
 })
 </script>
@@ -288,92 +261,17 @@ onBeforeUnmount(() => {
       />
 
       <!-- 右侧：编辑器 -->
-      <section class="manager__editor">
-        <div class="field">
-          <label>标题</label>
-          <input
-            v-model="form.title"
-            placeholder="片段标题"
-            spellcheck="false"
-          />
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label>语言</label>
-            <select v-model="form.language">
-              <option v-for="l in SNIPPET_LANGUAGES" :key="l" :value="l">{{ l }}</option>
-            </select>
-          </div>
-          <div class="field field--tags">
-            <label>标签</label>
-            <div class="tags">
-              <span
-                v-for="t in form.tags"
-                :key="t"
-                class="tag tag--removable"
-              >
-                {{ t }}
-                <button @click="removeTag(t)">×</button>
-              </span>
-              <input
-                v-model="tagInput"
-                placeholder="加标签后回车"
-                spellcheck="false"
-                @keydown.enter.prevent="addTag"
-                @blur="addTag"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div class="field field--inline">
-          <label>
-            <input v-model="form.pinned" type="checkbox" />
-            置顶（排序时优先显示）
-          </label>
-        </div>
-
-        <div class="field">
-          <label>说明（可选）</label>
-          <input
-            v-model="form.description"
-            placeholder="一句话描述"
-            spellcheck="false"
-          />
-        </div>
-
-        <div class="field field--grow">
-          <label>代码</label>
-          <textarea
-            v-model="form.content"
-            class="code-area"
-            spellcheck="false"
-            placeholder="粘贴代码片段…"
-            @keydown="onContentKeydown"
-          ></textarea>
-        </div>
-
-        <div class="actions">
-          <button
-            class="btn btn--primary"
-            :disabled="!form.title.trim() || saving"
-            @click="save"
-          >
-            {{ isEditing ? '保存修改' : '创建片段' }}
-          </button>
-          <button v-if="isEditing" class="btn btn--danger" :disabled="saving" @click="remove">
-            删除
-          </button>
-          <button class="btn" @click="startNew">清空</button>
-          <span v-if="savedMsg" class="saved-toast">{{ savedMsg }}</span>
-          <span v-if="undoItem" class="undo-toast">
-            已删除「{{ undoItem.title }}」
-            <button class="undo-btn" @click="undoDelete">撤销</button>
-          </span>
-          <span v-if="errMsg" class="saved-toast saved-toast--error">{{ errMsg }}</span>
-        </div>
-      </section>
+      <SnippetEditor
+        :editing-id="editingId"
+        :initial="form"
+        :saving="saving"
+        :toast="toast"
+        :undo-target="undoItem"
+        @submit="save"
+        @remove="remove"
+        @clear="startNew"
+        @undo="undoDelete"
+      />
     </div>
 
     <SettingsPanel v-if="showSettings" @close="showSettings = false" />
@@ -415,187 +313,6 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-/* 左侧样式已迁至 SnippetList.vue；此处仅保留右侧编辑器规则。 */
-
-/* 右侧编辑器 */
-.manager__editor {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  padding: 16px 18px;
-  gap: 12px;
-  min-width: 0;
-  overflow-y: auto;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.field--grow {
-  flex: 1;
-  min-height: 160px;
-}
-/* 置顶复选框行：与列式 .field 区分，让勾选框与文案水平对齐 */
-.field--inline {
-  display: flex;
-  align-items: center;
-}
-.field--inline label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
-/* 上方的 .field input 规则是为文本框写的，复选框必须撤销掉那套内边距/边框，否则会变成大方块 */
-.field--inline input[type='checkbox'] {
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  width: auto;
-  flex-shrink: 0;
-}
-.field label {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-.field input,
-.field select {
-  padding: 8px 10px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-.field-row {
-  display: flex;
-  gap: 12px;
-}
-.field-row .field {
-  flex: 1;
-}
-
-.tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  padding: 6px 8px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  min-height: 36px;
-}
-.tags input {
-  flex: 1;
-  min-width: 80px;
-  padding: 2px 0;
-}
-
-/* .lang / 列表项 .tag 样式已迁至 SnippetList.vue。
-   这里的 .tag 基类仍被编辑器「可删除标签」(.tag--removable) 使用，故保留。 */
-.tag {
-  font-size: 11px;
-  color: var(--accent);
-  background: var(--accent-soft);
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-.tag--removable {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.tag--removable button {
-  font-size: 13px;
-  line-height: 1;
-  color: var(--text-dim);
-  padding: 0;
-}
-.tag--removable button:hover {
-  color: var(--danger);
-}
-
-.code-area {
-  flex: 1;
-  padding: 12px 14px;
-  background: #f6f8fa;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.6;
-  resize: none;
-  white-space: pre;
-  overflow: auto;
-}
-
-.actions {
-  display: flex;
-  gap: 10px;
-  padding-top: 4px;
-  align-items: center;
-}
-.saved-toast {
-  margin-left: auto;
-  color: var(--accent);
-  font-size: 13px;
-  background: var(--accent-soft);
-  padding: 4px 12px;
-  border-radius: 6px;
-}
-.btn {
-  padding: 8px 16px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  font-size: 13px;
-}
-.btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-.btn--primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: var(--accent);
-}
-.btn--danger {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-.btn--danger:hover {
-  background: rgba(220, 38, 38, 0.08);
-}
-.saved-toast--error {
-  color: var(--danger);
-  background: transparent;
-}
-.undo-toast {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: 8px;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-.undo-btn {
-  border: none;
-  background: transparent;
-  color: var(--accent);
-  cursor: pointer;
-  font-size: 12px;
-  padding: 0;
-}
-.undo-btn:hover {
-  text-decoration: underline;
-}
+/* 左侧样式已迁至 SnippetList.vue，右侧编辑器样式已迁至 SnippetEditor.vue；
+   按钮样式已上提至 assets/styles/base.css，此处只剩窗口骨架。 */
 </style>

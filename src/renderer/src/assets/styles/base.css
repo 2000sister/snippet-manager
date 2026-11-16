@@ -77,3 +77,38 @@ button {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ===== 按钮 =====
+   原属于 Manager.vue 的 scoped 样式；拆出 SnippetEditor.vue 后，
+   header（设置/导入/导出/新建）与编辑器（保存/删除/清空）共用同一套按钮外观，
+   故上提为全局，规则与取值逐字保留原样。 */
+.btn {
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 13px;
+}
+.btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.btn--primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: var(--accent);
+}
+.btn--danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.btn--danger:hover {
+  background: rgba(220, 38, 38, 0.08);
+}
