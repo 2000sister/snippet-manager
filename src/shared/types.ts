@@ -91,7 +91,12 @@ export interface Api {
     list(): Promise<Snippet[]>
     create(input: SnippetInput): Promise<Snippet>
     update(id: string, patch: SnippetPatch): Promise<Snippet>
-    remove(id: string): Promise<void>
+    /**
+     * 删除片段。
+     * 返回 removed 标明是否真的删掉了一条：false 表示该 id 已不存在
+     * （常见于双窗口下被其它窗口先删），渲染层据此给出准确提示而非假装成功。
+     */
+    remove(id: string): Promise<{ removed: boolean }>
   }
   clipboard: {
     /** 写入文本到系统剪贴板 */

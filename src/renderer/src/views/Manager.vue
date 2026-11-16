@@ -169,13 +169,16 @@ async function save(): Promise<void> {
 async function remove(): Promise<void> {
   if (!editingId.value) return
   if (!confirm('确认删除该片段？此操作不可撤销。')) return
+  let removed = false
   try {
-    await store.remove(editingId.value)
+    removed = await store.remove(editingId.value)
   } catch (err) {
     // 删除失败时保留当前编辑态，不能跳到空白表单让用户以为已经删掉了
     flashError(err)
     return
   }
+  // 主进程报告「本来就不存在」也算删成功（列表已同步过滤），但要说清楚原因
+  if (!removed) flashError('该片段已不存在（可能已在其他窗口被删除）')
   startNew()
 }
 

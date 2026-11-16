@@ -12,14 +12,23 @@ export const useSnippetStore = defineStore('snippets', () => {
   const snippets = ref<Snippet[]>([])
   const loading = ref(false)
 
+  /** 进行中的全量拉取；并发调用复用同一次请求，避免旧响应覆盖新列表 */
+  let inflight: Promise<void> | null = null
+
   /** 从主进程加载全部片段 */
   async function load(): Promise<void> {
+    if (inflight) return inflight
     loading.value = true
-    try {
-      snippets.value = await window.api.snippet.list()
-    } finally {
-      loading.value = false
-    }
+    inflight = window.api.snippet
+      .list()
+      .then((list) => {
+        snippets.value = list
+      })
+      .finally(() => {
+        loading.value = false
+        inflight = null
+      })
+    return inflight
   }
 
   /** 新建片段，插入到列表头部（最新优先） */
@@ -39,10 +48,16 @@ export const useSnippetStore = defineStore('snippets', () => {
     return s
   }
 
-  /** 删除片段 */
-  async function remove(id: string): Promise<void> {
-    await window.api.snippet.remove(id)
+  /**
+   * 删除片段。
+   * 无论主进程是否真的删掉一条都本地过滤：本地列表必须与主进程状态一致，
+   * 否则「已被其它窗口删掉」的条目会残留在列表里，看起来像是删不掉。
+   * 返回值 removed 只用于让视图层给出准确提示。
+   */
+  async function remove(id: string): Promise<boolean> {
+    const { removed } = await window.api.snippet.remove(id)
     snippets.value = snippets.value.filter((x) => x.id !== id)
+    return removed
   }
 
   return { snippets, loading, load, create, update, remove }

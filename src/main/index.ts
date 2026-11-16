@@ -23,7 +23,15 @@ if (!gotLock) {
   app.quit()
 } else {
   // 二次启动时，唤起已有实例的管理窗
-  app.on('second-instance', () => showManagerWindow())
+  app.on('second-instance', () => {
+    // 二次启动可能落在「已拿到锁、尚未 ready」的窗口期，
+    // 此时建窗会因 app 未 ready 抛错，必须等 ready 之后再唤起管理窗
+    if (app.isReady()) {
+      showManagerWindow()
+    } else {
+      app.whenReady().then(showManagerWindow)
+    }
+  })
 
   app.whenReady().then(async () => {
     await initStore()

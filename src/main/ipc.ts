@@ -60,8 +60,10 @@ export function registerIpc(): void {
   })
 
   ipcMain.handle('snippet:remove', async (e, id: string) => {
-    await removeSnippet(id)
+    if (typeof id !== 'string' || !id) throw new Error('片段 id 非法')
+    const result = await removeSnippet(id)
     broadcastSnippetsChanged(e.sender)
+    return result
   })
 
   // —— 剪贴板 ——

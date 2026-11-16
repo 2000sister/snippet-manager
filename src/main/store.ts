@@ -37,6 +37,23 @@ let cache: StoreData | null = null
 /** 串行写队列：保证任意时刻只有一次落盘在飞，且按调用顺序完成 */
 let writeChain: Promise<void> = Promise.resolve()
 
+/**
+ * 操作串行队列（区别于 writeChain 的「写盘串行」）。
+ * 仅仅串行化落盘不足以防丢更新：并发 create 各自基于同一份旧数组构造新数组，
+ * 后完成者会把先完成者的新增覆盖掉。这里把「读-改-写」整段串起来。
+ */
+let opChain: Promise<unknown> = Promise.resolve()
+
+/**
+ * 串行执行一个读-改-写操作。
+ * then(fn, fn) 的第二参保证前一个操作失败时后续仍能继续（失败不应卡死队列）。
+ */
+function serialize<T>(fn: () => Promise<T>): Promise<T> {
+  const pending = opChain.then(fn, fn)
+  opChain = pending.catch(() => {})
+  return pending
+}
+
 /** 确保缓存已填充（懒加载） */
 async function ensureCache(): Promise<StoreData> {
   if (!cache) cache = await readStore()
@@ -188,55 +205,65 @@ export async function listSnippets(): Promise<Snippet[]> {
 }
 
 /** 新建片段：补全 id 与时间戳，落盘成功后才进入缓存 */
-export async function createSnippet(input: SnippetInput): Promise<Snippet> {
-  const current = await ensureCache()
-  const now = Date.now()
-  const snippet: Snippet = {
-    id: randomUUID(),
-    title: input.title,
-    language: input.language,
-    tags: input.tags ?? [],
-    description: input.description,
-    content: input.content,
-    createdAt: now,
-    updatedAt: now
-  }
-  await commitSnippets([...current.snippets, snippet])
-  return snippet
+export function createSnippet(input: SnippetInput): Promise<Snippet> {
+  return serialize(async () => {
+    const current = await ensureCache()
+    const now = Date.now()
+    const snippet: Snippet = {
+      id: randomUUID(),
+      title: input.title,
+      language: input.language,
+      tags: input.tags ?? [],
+      description: input.description,
+      content: input.content,
+      createdAt: now,
+      updatedAt: now
+    }
+    await commitSnippets([...current.snippets, snippet])
+    return snippet
+  })
 }
 
 /**
  * 更新片段：按白名单逐字段合并补丁并刷新 updatedAt；找不到则抛错。
  * 思路：不把补丁整体展开后合并，避免运行时传入的额外字段（如伪造的 id / createdAt）混进存储。
  */
-export async function updateSnippet(
+export function updateSnippet(
   id: string,
   patch: SnippetPatch
 ): Promise<Snippet> {
-  const current = await ensureCache()
-  const idx = current.snippets.findIndex((s) => s.id === id)
-  if (idx === -1) throw new Error(`Snippet not found: ${id}`)
-  const prev = current.snippets[idx]
-  const updated: Snippet = {
-    id: prev.id, // 只读：不接受外部改写
-    title: patch.title ?? prev.title,
-    language: patch.language ?? prev.language,
-    tags: patch.tags ?? prev.tags,
-    // 渲染层用「属性存在、值为 undefined」表达「清空说明」，故必须用 in 判断而非 ??
-    description: 'description' in patch ? patch.description : prev.description,
-    content: patch.content ?? prev.content,
-    createdAt: prev.createdAt, // 只读：不接受外部改写
-    updatedAt: Date.now()
-  }
-  const next = [...current.snippets]
-  next[idx] = updated
-  await commitSnippets(next)
-  return updated
+  return serialize(async () => {
+    const current = await ensureCache()
+    const idx = current.snippets.findIndex((s) => s.id === id)
+    if (idx === -1) throw new Error(`Snippet not found: ${id}`)
+    const prev = current.snippets[idx]
+    const updated: Snippet = {
+      id: prev.id, // 只读：不接受外部改写
+      title: patch.title ?? prev.title,
+      language: patch.language ?? prev.language,
+      tags: patch.tags ?? prev.tags,
+      // 渲染层用「属性存在、值为 undefined」表达「清空说明」，故必须用 in 判断而非 ??
+      description: 'description' in patch ? patch.description : prev.description,
+      content: patch.content ?? prev.content,
+      createdAt: prev.createdAt, // 只读：不接受外部改写
+      updatedAt: Date.now()
+    }
+    const next = [...current.snippets]
+    next[idx] = updated
+    await commitSnippets(next)
+    return updated
+  })
 }
 
-/** 删除片段；找不到则忽略（不写盘，保持幂等） */
-export async function removeSnippet(id: string): Promise<void> {
-  const current = await ensureCache()
-  if (!current.snippets.some((s) => s.id === id)) return
-  await commitSnippets(current.snippets.filter((s) => s.id !== id))
+/**
+ * 删除片段；找不到则不写盘，保持幂等。
+ * 返回是否真的删掉了一条：渲染层据此区分「删成功」与「已被其它窗口删掉」。
+ */
+export function removeSnippet(id: string): Promise<{ removed: boolean }> {
+  return serialize(async () => {
+    const current = await ensureCache()
+    if (!current.snippets.some((s) => s.id === id)) return { removed: false }
+    await commitSnippets(current.snippets.filter((s) => s.id !== id))
+    return { removed: true }
+  })
 }
