@@ -14,19 +14,17 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "package:win": "electron-vite build && electron-builder --win"
   },
-  "dependencies": {
-    "highlight.js": "^11.10.0",
-    "pinia": "^2.2.6",
-    "vue": "^3.5.13"
-  },
   "devDependencies": {
     "@types/node": "^20.17.0",
     "@vitejs/plugin-vue": "^5.2.0",
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
+    "highlight.js": "^11.10.0",
+    "pinia": "^2.2.6",
     "typescript": "^5.6.3",
     "vite": "^5.4.11",
+    "vue": "^3.5.13",
     "vue-tsc": "^2.1.10"
   }
 }
