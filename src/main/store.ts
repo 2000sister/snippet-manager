@@ -22,7 +22,7 @@ import type {
  *   并发 create 各自基于同一份旧数组构造新数组，后完成者会覆盖先完成者的新增）；
  *   writeChain 则只保证落盘按调用顺序进行。
  * - 写入走 atomic-write 的「临时文件 + rename」原子写（tmp 名带 UUID，并发写互不干扰），
- *   覆盖前先把现有文件复制为 snippets.json.bak；解析失败的文件改名为
+ *   覆盖前先把现有文件复制为 snippets.json.bak（复制统计这一高频路径跳过备份，见 recordSnippetCopy）；解析失败的文件改名为
  *   snippets.corrupt-<时间戳>.json 留在同目录留证，不静默丢弃。
  * - 内存提交以「落盘成功」为前提：写失败时缓存保持旧值，不会出现「界面显示已保存、磁盘没落」的假一致。
  * - 磁盘数据不可全信：读取时逐条规范化，缺 id 的条目丢弃并告警（防手改 / 旧版本 / 混入脏数据）。
@@ -138,10 +138,16 @@ async function backupStore(file: string): Promise<void> {
   }
 }
 
-/** 落盘：先留备份，再走原子写 */
-async function writeStore(data: StoreData): Promise<void> {
+/** 写入选项：skipBackup 为 true 时不做 `.bak` 复制 */
+interface WriteOptions {
+  /** 跳过 `.bak` 备份。仅用于「即使写失败也不丢用户数据」的路径，如复制统计 */
+  skipBackup?: boolean
+}
+
+/** 落盘：默认先留备份再走原子写；skipBackup 路径直接原子写 */
+async function writeStore(data: StoreData, options?: WriteOptions): Promise<void> {
   const file = storeFile()
-  await backupStore(file)
+  if (!options?.skipBackup) await backupStore(file)
   await writeJsonAtomic(file, data)
 }
 
@@ -156,9 +162,9 @@ async function writeStore(data: StoreData): Promise<void> {
  * flush 返回的 promise 必须把真实失败传给调用方（写失败不能改内存），
  * 但队列本身要继续可用，否则一次失败会让后续所有写入连锁 reject。
  */
-function flush(data: StoreData): Promise<void> {
+function flush(data: StoreData, options?: WriteOptions): Promise<void> {
   const snapshot: StoreData = { version: data.version, snippets: [...data.snippets] }
-  const pending = writeChain.then(() => writeStore(snapshot))
+  const pending = writeChain.then(() => writeStore(snapshot, options))
   writeChain = pending.catch(() => {})
   return pending
 }
@@ -168,9 +174,9 @@ function flush(data: StoreData): Promise<void> {
  * 为什么顺序不能反：先改内存再落盘时，一旦写失败，内存里已经是「磁盘上不存在」的状态，
  * 界面照常显示成功，重启后数据丢失。
  */
-async function commitSnippets(next: Snippet[]): Promise<void> {
+async function commitSnippets(next: Snippet[], options?: WriteOptions): Promise<void> {
   const current = await ensureCache()
-  await flush({ version: current.version, snippets: next })
+  await flush({ version: current.version, snippets: next }, options)
   current.snippets = next
 }
 
@@ -302,6 +308,12 @@ export function importSnippets(items: Snippet[]): Promise<ImportResult> {
  * 2. 复制统计是高频动作，让它只影响 copyCount 与 lastCopiedAt，保持 updatedAt
  *    作为用户可理解的「我上次改这条的时间」。
  * 找不到该 id 时静默返回：复制本身已成功，统计记不上不应让用户看到报错。
+ *
+ * 为什么这条路径跳过 `.bak` 备份：
+ * 1. 复制统计是最高频的写操作，每次复制都整份 copyFile + 原子写等于双倍 I/O；
+ *    而它即使写失败也不损失用户数据（ID / 标题 / 内容都还是磁盘上的旧值，丢的只是计数）。
+ * 2. 跳过备份还让 `.bak` 的语义更准确 —— 它保留「上一次用户编辑」的版本，
+ *    而不是被复制计数这类噪声写入覆盖掉，真正需要回滚内容时才有据可依。
  */
 export function recordSnippetCopy(id: string): Promise<void> {
   return serialize(async () => {
@@ -315,6 +327,6 @@ export function recordSnippetCopy(id: string): Promise<void> {
       copyCount: (prev.copyCount ?? 0) + 1,
       lastCopiedAt: Date.now()
     }
-    await commitSnippets(next)
+    await commitSnippets(next, { skipBackup: true })
   })
 }
