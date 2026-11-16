@@ -8,7 +8,8 @@ import type { Settings } from '../shared/types'
  * 应用设置存储 —— 独立于片段数据的 settings.json
  *
  * 设计思路：与 snippets.json 分离，便于单独读写与后续扩展（如主题、
- * 多快捷键等）。采用与 store 一致的「读时合并默认值」策略；
+ * 多快捷键等）。读取时把磁盘内容与 DEFAULTS 浅合并，用户未配置的字段回退默认值；
+ * 与 store 不同：store 只有在「文件不存在」时才用空库兜底，不做字段级默认值合并。
  * 落盘复用 atomic-write 的原子写，写成功后才更新内存缓存。
  */
 

@@ -60,6 +60,7 @@ export type SnippetPatch = Partial<SnippetInput>
 
 /** 存储文件结构 */
 export interface StoreData {
+  /** 预留给后续数据迁移，当前只透传不判断 */
   version: number
   snippets: Snippet[]
 }
@@ -73,6 +74,7 @@ export interface Settings {
 /** 搜索结果：片段 + 得分，便于排序与调试 */
 export interface SearchResult {
   snippet: Snippet
+  /** 仅用于排序，视图层不直接消费 */
   score: number
 }
 
