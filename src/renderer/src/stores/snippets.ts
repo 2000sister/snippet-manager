@@ -10,7 +10,6 @@ import type { Snippet, SnippetInput, SnippetPatch } from '@shared/types'
  */
 export const useSnippetStore = defineStore('snippets', () => {
   const snippets = ref<Snippet[]>([])
-  const loading = ref(false)
 
   /** 进行中的全量拉取；并发调用复用同一次请求，避免旧响应覆盖新列表 */
   let inflight: Promise<void> | null = null
@@ -18,14 +17,12 @@ export const useSnippetStore = defineStore('snippets', () => {
   /** 从主进程加载全部片段 */
   async function load(): Promise<void> {
     if (inflight) return inflight
-    loading.value = true
     inflight = window.api.snippet
       .list()
       .then((list) => {
         snippets.value = list
       })
       .finally(() => {
-        loading.value = false
         inflight = null
       })
     return inflight
@@ -60,5 +57,5 @@ export const useSnippetStore = defineStore('snippets', () => {
     return removed
   }
 
-  return { snippets, loading, load, create, update, remove }
+  return { snippets, load, create, update, remove }
 })

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "代码片段管理工具 - 全局快捷键搜索，回车即复制",
   "main": "./out/main/index.js",
-  "author": "",
+  "author": "liang-xinlong <2277987884@qq.com>",
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",
