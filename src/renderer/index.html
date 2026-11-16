@@ -7,15 +7,12 @@
       content="width=device-width, initial-scale=1.0"
     />
     <!--
-      内容安全策略：
-      - script-src 'self'：仅允许同源脚本，杜绝内联脚本执行。
-      - style-src 'self' 'unsafe-inline'：Vue 运行时会注入内联样式，需放行。
-      - connect-src 'self' ws:：开发态 Vite HMR 走 WebSocket，生产态无影响。
+      内容安全策略（CSP）由 electron.vite.config.ts 的 inject-csp 插件按 dev / prod 注入，
+      这里不再放置静态 meta，避免同一份策略写两遍、随时间漂移。
+      dev / prod 差异的原因：开发态 HMR 靠 WebSocket 通信、Vue 运行时还依赖内联样式，故需放宽；
+      生产态的 CSS 已被 Vite 抽成独立文件、也不再需要 WebSocket 连接，故相应收紧，
+      并补上 object-src / base-uri 两条限制。
     -->
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws:;"
-    />
     <title>Snippet Manager</title>
   </head>
   <body>
