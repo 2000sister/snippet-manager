@@ -36,6 +36,10 @@ const errMsg = ref<string | null>(null)
 let errTimer: ReturnType<typeof setTimeout> | null = null
 let offChanged: (() => void) | null = null
 
+// —— 删除撤销窗口 ——
+const undoItem = ref<Snippet | null>(null)
+let undoTimer: ReturnType<typeof setTimeout> | null = null
+
 /** 生成空白表单 */
 function emptyForm(): SnippetInput {
   return {
@@ -133,6 +137,32 @@ function flashError(err: unknown): void {
   }, 3000)
 }
 
+/** 导入片段：弹出文件对话框，按 id 去重合并 */
+async function importAll(): Promise<void> {
+  try {
+    const result = await window.api.snippet.importAll()
+    if (!result.imported && !result.skipped) return // 用户取消
+    // 广播会触发 snippets:changed，但本窗口是发起方不会收到，这里主动刷新
+    await store.load()
+    flashSaved(
+      `导入 ${result.imported} 条${result.skipped ? `，跳过 ${result.skipped} 条重复` : ''}`
+    )
+  } catch (err) {
+    flashError(err)
+  }
+}
+
+/** 导出全部片段到 JSON 文件 */
+async function exportAll(): Promise<void> {
+  try {
+    const result = await window.api.snippet.exportAll()
+    if (result.canceled) return
+    flashSaved(`已导出到 ${result.path}`)
+  } catch (err) {
+    flashError(err)
+  }
+}
+
 /** 保存：新建或更新，落库后同步 store */
 async function save(): Promise<void> {
   if (!form.value.title.trim() || saving.value) return
@@ -165,10 +195,12 @@ async function save(): Promise<void> {
   }
 }
 
-/** 删除当前编辑的片段 */
+/** 删除当前编辑的片段（删除后给出 5 秒撤销窗口） */
 async function remove(): Promise<void> {
   if (!editingId.value) return
-  if (!confirm('确认删除该片段？此操作不可撤销。')) return
+  if (!confirm('确认删除该片段？（5 秒内可撤销）')) return
+  // 删除后本地列表就查不到这条了，而撤销需要完整对象，故先取出快照
+  const target = snippets.value.find((s) => s.id === editingId.value)
   let removed = false
   try {
     removed = await store.remove(editingId.value)
@@ -179,7 +211,32 @@ async function remove(): Promise<void> {
   }
   // 主进程报告「本来就不存在」也算删成功（列表已同步过滤），但要说清楚原因
   if (!removed) flashError('该片段已不存在（可能已在其他窗口被删除）')
+  if (target) {
+    undoItem.value = target
+    if (undoTimer) clearTimeout(undoTimer)
+    undoTimer = setTimeout(() => {
+      undoItem.value = null
+      undoTimer = null
+    }, 5000)
+  }
   startNew()
+}
+
+/** 撤销删除：按原 id 把片段加回主进程与本地列表 */
+async function undoDelete(): Promise<void> {
+  const item = undoItem.value
+  if (!item) return
+  if (undoTimer) {
+    clearTimeout(undoTimer)
+    undoTimer = null
+  }
+  undoItem.value = null
+  try {
+    await store.restore(item)
+    flashSaved('已撤销删除')
+  } catch (err) {
+    flashError(err)
+  }
 }
 
 /**
@@ -212,6 +269,7 @@ onBeforeUnmount(() => {
   offChanged?.()
   if (savedTimer) clearTimeout(savedTimer)
   if (errTimer) clearTimeout(errTimer)
+  if (undoTimer) clearTimeout(undoTimer)
 })
 </script>
 
@@ -222,6 +280,8 @@ onBeforeUnmount(() => {
       <div class="manager__header-actions">
         <span class="manager__count">共 {{ snippets.length }} 条</span>
         <button class="btn" @click="showSettings = true">设置</button>
+        <button class="btn" @click="importAll">导入</button>
+        <button class="btn" @click="exportAll">导出</button>
         <button class="btn btn--primary" @click="startNew">+ 新建</button>
       </div>
     </header>
@@ -343,6 +403,10 @@ onBeforeUnmount(() => {
           </button>
           <button class="btn" @click="startNew">清空</button>
           <span v-if="savedMsg" class="saved-toast">{{ savedMsg }}</span>
+          <span v-if="undoItem" class="undo-toast">
+            已删除「{{ undoItem.title }}」
+            <button class="undo-btn" @click="undoDelete">撤销</button>
+          </span>
           <span v-if="errMsg" class="saved-toast saved-toast--error">{{ errMsg }}</span>
         </div>
       </section>
@@ -590,5 +654,24 @@ onBeforeUnmount(() => {
 .saved-toast--error {
   color: var(--danger);
   background: transparent;
+}
+.undo-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.undo-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
+}
+.undo-btn:hover {
+  text-decoration: underline;
 }
 </style>

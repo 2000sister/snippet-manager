@@ -1,17 +1,30 @@
-import { ipcMain, clipboard, BrowserWindow } from 'electron'
-import type { WebContents } from 'electron'
+import { ipcMain, clipboard, dialog, BrowserWindow } from 'electron'
+import type { OpenDialogOptions, SaveDialogOptions, WebContents } from 'electron'
+import { promises as fs } from 'fs'
 import {
   createSnippet,
+  importSnippets,
   listSnippets,
   removeSnippet,
+  restoreSnippet,
   updateSnippet
 } from './store'
 import { getSettings, updateSettings } from './settings'
 import { tryRegisterShortcut } from './shortcut'
 import { refreshTrayMenu } from './tray'
 import { hideSearchWindow, showManagerWindow } from './windows'
-import { assertSnippetInput, assertSnippetPatch } from './validate'
-import type { Settings, SnippetInput, SnippetPatch } from '../shared/types'
+import {
+  assertSnippetInput,
+  assertSnippetPatch,
+  normalizeImportedSnippet
+} from './validate'
+import type {
+  Settings,
+  Snippet,
+  SnippetInput,
+  SnippetPatch,
+  StoreData
+} from '../shared/types'
 
 /**
  * IPC 通道注册 —— 主进程对渲染层暴露能力的唯一入口
@@ -64,6 +77,75 @@ export function registerIpc(): void {
     const result = await removeSnippet(id)
     broadcastSnippetsChanged(e.sender)
     return result
+  })
+
+  ipcMain.handle('snippet:restore', async (e, snippet: Snippet) => {
+    if (typeof snippet !== 'object' || snippet === null) {
+      throw new Error('片段数据格式非法')
+    }
+    // 用导入侧的归一逻辑兜底，避免渲染层传入坏对象
+    const safe = normalizeImportedSnippet(snippet)
+    if (!safe) throw new Error('片段数据不完整，无法恢复')
+    await restoreSnippet(safe)
+    broadcastSnippetsChanged(e.sender)
+  })
+
+  // —— 导入 / 导出（借助系统文件对话框，不引入额外依赖）——
+  ipcMain.handle('snippet:export', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    // 导出文件默认名带日期，多次导出不互相覆盖
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+    const opts: SaveDialogOptions = {
+      title: '导出片段',
+      defaultPath: `snippets-${stamp}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    }
+    // 有父窗口时用模态对话框，避免对话框跑到窗口后面被当成应用卡死
+    const result = win
+      ? await dialog.showSaveDialog(win, opts)
+      : await dialog.showSaveDialog(opts)
+    if (result.canceled || !result.filePath) return { canceled: true }
+    const data: StoreData = { version: 1, snippets: await listSnippets() }
+    // 写失败原样抛出：渲染层 flashError 会把路径/权限问题展示给用户
+    await fs.writeFile(result.filePath, JSON.stringify(data, null, 2), 'utf-8')
+    return { canceled: false, path: result.filePath }
+  })
+
+  ipcMain.handle('snippet:import', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    const opts: OpenDialogOptions = {
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, opts)
+      : await dialog.showOpenDialog(opts)
+    if (result.canceled || !result.filePaths[0]) {
+      return { imported: 0, skipped: 0 }
+    }
+    const raw = await fs.readFile(result.filePaths[0], 'utf-8')
+    const parsed = JSON.parse(raw) as Partial<StoreData>
+    if (!parsed || !Array.isArray(parsed.snippets)) {
+      throw new Error('文件格式不正确：缺少 snippets 数组')
+    }
+    const items: Snippet[] = []
+    let invalid = 0
+    for (const entry of parsed.snippets as unknown[]) {
+      const safe = normalizeImportedSnippet(entry)
+      if (safe) items.push(safe)
+      else invalid += 1
+    }
+    const outcome = await importSnippets(items)
+    // 整包全无效时不能返回 {0,0}：渲染层会把「没有任何新增也没有跳过」当成用户取消而静默结束，
+    // 用户拿着一个坏文件反复导入却看不到任何反馈。空数组（合法的空导出）不在此列。
+    if (parsed.snippets.length > 0 && items.length === 0) {
+      throw new Error('文件中没有可导入的片段（记录缺少 id 或标题）')
+    }
+    broadcastSnippetsChanged(e.sender)
+    if (invalid > 0) {
+      console.warn(`[import] 跳过 ${invalid} 条无法识别的记录`)
+    }
+    return outcome
   })
 
   // —— 剪贴板 ——

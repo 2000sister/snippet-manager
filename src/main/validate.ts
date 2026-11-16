@@ -1,5 +1,10 @@
 import { SNIPPET_LANGUAGES } from '../shared/types'
-import type { SnippetInput, SnippetPatch, SnippetLanguage } from '../shared/types'
+import type {
+  Snippet,
+  SnippetInput,
+  SnippetPatch,
+  SnippetLanguage
+} from '../shared/types'
 
 /**
  * 主进程入参校验 —— IPC 是渲染层可达的唯一数据入口，此处是落库前的最后一道闸门。
@@ -104,4 +109,50 @@ export function assertSnippetPatch(patch: unknown): asserts patch is SnippetPatc
   if ('tags' in raw) checkTags(raw.tags)
   if ('description' in raw) checkDescription(raw.description)
   if ('content' in raw) checkContent(raw.content)
+}
+
+/**
+ * 逐条规范化存储里的片段记录。
+ * 思路：磁盘上的 JSON 可能被手改、被旧版本写坏、或混进非对象元素。
+ * 结构上「有 id 就还能用」——缺字段用安全默认值补全；连 id 都没有则无法寻址，只能丢弃。
+ * 返回 null 表示这条记录无法识别，由调用方统计丢弃数量。
+ *
+ * 放在 validate 而非 store：读盘与外部导入共用同一份归一逻辑，口径只维护一处。
+ */
+export function normalizeSnippet(raw: unknown): Snippet | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.id !== 'string' || !r.id) return null
+  const createdAt =
+    typeof r.createdAt === 'number' && Number.isFinite(r.createdAt)
+      ? r.createdAt
+      : Date.now()
+  const updatedAt =
+    typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt)
+      ? r.updatedAt
+      : createdAt
+  return {
+    id: r.id,
+    title: typeof r.title === 'string' ? r.title : '',
+    language: isSnippetLanguage(r.language) ? r.language : 'plaintext',
+    tags: Array.isArray(r.tags)
+      ? r.tags.filter((t): t is string => typeof t === 'string')
+      : [],
+    description: typeof r.description === 'string' ? r.description : undefined,
+    content: typeof r.content === 'string' ? r.content : '',
+    createdAt,
+    updatedAt
+  }
+}
+
+/**
+ * 校验并规范化「外部导入」的完整片段记录；返回 null 表示这条记录不可用。
+ * 先复用 normalizeSnippet 的默认值兜底，再叠加导入侧额外约束：
+ * 导入不接受无标题片段（标题是搜索与列表展示的唯一可辨识入口，空标题条目在 UI 里无法认出）。
+ */
+export function normalizeImportedSnippet(raw: unknown): Snippet | null {
+  const safe = normalizeSnippet(raw)
+  if (!safe) return null
+  if (!safe.title.trim()) return null
+  return safe
 }

@@ -57,5 +57,20 @@ export const useSnippetStore = defineStore('snippets', () => {
     return removed
   }
 
-  return { snippets, load, create, update, remove }
+  /**
+   * 撤销删除：按原 id 加回并按 updatedAt 降序重排（与主进程 list 语义一致）
+   */
+  async function restore(snippet: Snippet): Promise<void> {
+    // 传入的 snippet 来自 reactive 列表或 ref，元素是响应式 Proxy。
+    // Proxy 无法 structured clone，直接经 IPC 传会报 "An object could not be cloned."
+    // （同 Manager.save 里 tags 的坑），这里先解包成普通对象再发。
+    const plain: Snippet = { ...snippet, tags: [...snippet.tags] }
+    await window.api.snippet.restore(plain)
+    snippets.value = [
+      plain,
+      ...snippets.value.filter((x) => x.id !== plain.id)
+    ]
+  }
+
+  return { snippets, load, create, update, remove, restore }
 })

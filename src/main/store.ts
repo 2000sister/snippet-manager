@@ -3,8 +3,9 @@ import { promises as fs } from 'fs'
 import { basename, dirname, join } from 'path'
 import { randomUUID } from 'crypto'
 import { writeJsonAtomic } from './atomic-write'
-import { isSnippetLanguage } from './validate'
+import { normalizeSnippet } from './validate'
 import type {
+  ImportResult,
   Snippet,
   SnippetInput,
   SnippetPatch,
@@ -64,38 +65,6 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
 async function ensureCache(): Promise<StoreData> {
   if (!cache) cache = await readStore()
   return cache
-}
-
-/**
- * 逐条规范化存储里的片段记录。
- * 思路：磁盘上的 JSON 可能被手改、被旧版本写坏、或混进非对象元素。
- * 结构上「有 id 就还能用」——缺字段用安全默认值补全；连 id 都没有则无法寻址，只能丢弃。
- * 返回 null 表示这条记录无法识别，由调用方统计丢弃数量。
- */
-function normalizeSnippet(raw: unknown): Snippet | null {
-  if (!raw || typeof raw !== 'object') return null
-  const r = raw as Record<string, unknown>
-  if (typeof r.id !== 'string' || !r.id) return null
-  const createdAt =
-    typeof r.createdAt === 'number' && Number.isFinite(r.createdAt)
-      ? r.createdAt
-      : Date.now()
-  const updatedAt =
-    typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt)
-      ? r.updatedAt
-      : createdAt
-  return {
-    id: r.id,
-    title: typeof r.title === 'string' ? r.title : '',
-    language: isSnippetLanguage(r.language) ? r.language : 'plaintext',
-    tags: Array.isArray(r.tags)
-      ? r.tags.filter((t): t is string => typeof t === 'string')
-      : [],
-    description: typeof r.description === 'string' ? r.description : undefined,
-    content: typeof r.content === 'string' ? r.content : '',
-    createdAt,
-    updatedAt
-  }
 }
 
 /**
@@ -271,5 +240,33 @@ export function removeSnippet(id: string): Promise<{ removed: boolean }> {
     if (!current.snippets.some((s) => s.id === id)) return { removed: false }
     await commitSnippets(current.snippets.filter((s) => s.id !== id))
     return { removed: true }
+  })
+}
+
+/**
+ * 撤销删除：按原 id 把片段加回列表；id 已存在时什么也不做（幂等）。
+ * 思路：撤销发生在「删除已落盘之后」，不能依赖旧快照回滚整个列表——
+ * 那期间可能有其它窗口的新增/修改，整体回滚会把它们一并丢掉。只把这一条插回列表头部。
+ */
+export function restoreSnippet(snippet: Snippet): Promise<void> {
+  return serialize(async () => {
+    const current = await ensureCache()
+    if (current.snippets.some((s) => s.id === snippet.id)) return
+    await commitSnippets([snippet, ...current.snippets])
+  })
+}
+
+/**
+ * 批量导入：按 id 去重，已存在的跳过；返回新增/跳过条数。
+ * 思路：导入是「补数据」不是「覆盖」，同 id 视为同一条记录，不覆盖用户现有内容。
+ * 新条目排在列表前面，与 list 的 updatedAt 降序语义在 UI 层对齐。
+ */
+export function importSnippets(items: Snippet[]): Promise<ImportResult> {
+  return serialize(async () => {
+    const current = await ensureCache()
+    const existing = new Set(current.snippets.map((s) => s.id))
+    const fresh = items.filter((s) => !existing.has(s.id))
+    if (fresh.length) await commitSnippets([...fresh, ...current.snippets])
+    return { imported: fresh.length, skipped: items.length - fresh.length }
   })
 }

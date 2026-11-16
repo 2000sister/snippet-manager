@@ -25,7 +25,10 @@ const api: Api = {
     list: () => ipcRenderer.invoke('snippet:list'),
     create: (input) => ipcRenderer.invoke('snippet:create', input),
     update: (id, patch) => ipcRenderer.invoke('snippet:update', id, patch),
-    remove: (id) => ipcRenderer.invoke('snippet:remove', id)
+    remove: (id) => ipcRenderer.invoke('snippet:remove', id),
+    restore: (snippet) => ipcRenderer.invoke('snippet:restore', snippet),
+    exportAll: () => ipcRenderer.invoke('snippet:export'),
+    importAll: () => ipcRenderer.invoke('snippet:import')
   },
   clipboard: {
     copy: (text) => ipcRenderer.invoke('clipboard:copy', text)

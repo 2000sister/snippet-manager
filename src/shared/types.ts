@@ -65,6 +65,19 @@ export interface StoreData {
   snippets: Snippet[]
 }
 
+/** 导入结果：imported 实际新增条数，skipped 因 id 重复被跳过的条数 */
+export interface ImportResult {
+  imported: number
+  skipped: number
+}
+
+/** 导出结果：用户取消时 canceled 为 true */
+export interface ExportResult {
+  canceled: boolean
+  /** 实际写入的文件路径（仅成功时有值） */
+  path?: string
+}
+
 /** 应用设置（独立 settings.json 存储） */
 export interface Settings {
   /** 全局唤起搜索窗的快捷键，Electron Accelerator 字符串 */
@@ -99,6 +112,12 @@ export interface Api {
      * （常见于双窗口下被其它窗口先删），渲染层据此给出准确提示而非假装成功。
      */
     remove(id: string): Promise<{ removed: boolean }>
+    /** 按原 id 加回被删除的片段（撤销删除）；id 已存在时幂等忽略 */
+    restore(snippet: Snippet): Promise<void>
+    /** 弹出保存对话框，把全部片段导出为 JSON */
+    exportAll(): Promise<ExportResult>
+    /** 弹出打开对话框，导入 JSON 片段（按 id 去重，已存在的跳过） */
+    importAll(): Promise<ImportResult>
   }
   clipboard: {
     /** 写入文本到系统剪贴板 */
