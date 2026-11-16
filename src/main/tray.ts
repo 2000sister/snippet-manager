@@ -1,9 +1,9 @@
 import { app, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron'
-import { join } from 'path'
 import { toggleSearchWindow, showManagerWindow } from './windows'
 import { appState } from './app-state'
 import { getSettings } from './settings'
 import { getCurrentShortcut } from './shortcut'
+import { resolveResource } from './paths'
 
 /**
  * 系统托盘
@@ -60,11 +60,10 @@ export async function refreshTrayMenu(): Promise<void> {
 
 export function createTray(): void {
   // 托盘图标：从 resources/icon.png 读取并缩放至 16x16（Windows 托盘标准尺寸）。
-  // 路径分开发/打包：开发态从项目根 resources 读取，打包态从 extraResources 目录读取。
-  const iconPath = app.isPackaged
-    ? join(process.resourcesPath, 'icon.png')
-    : join(__dirname, '../../resources/icon.png')
-  const icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
+  // 路径解析统一由 resolveResource 负责（开发态项目根 / 打包态 extraResources）。
+  const icon = nativeImage
+    .createFromPath(resolveResource('icon.png'))
+    .resize({ width: 16, height: 16 })
 
   tray = new Tray(icon)
   tray.setToolTip('Snippet Manager')

@@ -1,6 +1,7 @@
 import { app, BrowserWindow } from 'electron'
 import { join } from 'path'
 import { appState } from './app-state'
+import { resolveResource } from './paths'
 
 /**
  * 窗口管理 —— 搜索窗（Spotlight 式）与管理窗（完整 CRUD）
@@ -18,17 +19,6 @@ let managerWindow: BrowserWindow | null = null
 
 /** 是否开发环境（未打包） */
 const isDev = !app.isPackaged
-
-/**
- * 解析应用图标路径（窗口标题栏/任务栏图标）。
- * - 开发态：从项目根 resources/icon.png 读取（主进程产物在 out/main，需上溯两级）。
- * - 打包态：由 electron-builder 的 extraResources 复制到 process.resourcesPath 下。
- */
-function resolveIcon(): string {
-  return app.isPackaged
-    ? join(process.resourcesPath, 'icon.png')
-    : join(__dirname, '../../resources/icon.png')
-}
 
 /**
  * 加固窗口：禁止页面发起导航、禁止新开窗口、禁止挂载 webview。
@@ -69,7 +59,7 @@ function createSearchWindow(): BrowserWindow {
     center: true,
     alwaysOnTop: true,
     backgroundColor: '#00000000',
-    icon: resolveIcon(),
+    icon: resolveResource('icon.png'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -111,7 +101,7 @@ function createManagerWindow(): BrowserWindow {
     title: 'Snippet Manager',
     autoHideMenuBar: true,
     backgroundColor: '#ffffff',
-    icon: resolveIcon(),
+    icon: resolveResource('icon.png'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

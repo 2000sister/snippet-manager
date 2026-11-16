@@ -3,13 +3,14 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSnippetStore } from '../stores/snippets'
 import SettingsPanel from '../components/SettingsPanel.vue'
+import SnippetList from '../components/SnippetList.vue'
 import { SNIPPET_LANGUAGES } from '@shared/types'
-import type { Snippet, SnippetInput, SnippetLanguage } from '@shared/types'
+import type { Snippet, SnippetInput } from '@shared/types'
 
 /**
- * 管理窗 —— 片段的增删改查与筛选
+ * 管理窗 —— 片段的增删改查
  *
- * 布局：左侧筛选 + 列表，右侧编辑表单。
+ * 布局：左侧筛选 + 列表（SnippetList 负责，点击只抛 select），右侧编辑表单。
  * 思路：编辑态基于本地 form 副本，保存时经 IPC 落库并同步 store；
  * 标签按回车或失焦追加，避免误触。
  */
@@ -19,11 +20,6 @@ const { snippets } = storeToRefs(store)
 
 // —— 设置面板 ——
 const showSettings = ref(false)
-
-// —— 筛选状态 ——
-const filterText = ref('')
-const filterLang = ref<SnippetLanguage | 'all'>('all')
-const filterTag = ref<string>('all')
 
 // —— 编辑状态 ——
 const editingId = ref<string | null>(null)
@@ -50,31 +46,6 @@ function emptyForm(): SnippetInput {
     content: ''
   }
 }
-
-/** 全部标签集合（用于标签筛选下拉） */
-const allTags = computed(() =>
-  Array.from(new Set(snippets.value.flatMap((s) => s.tags))).sort()
-)
-
-/** 过滤后的列表：按语言、标签、关键字三重过滤 */
-const filtered = computed(() => {
-  const q = filterText.value.trim().toLowerCase()
-  return snippets.value.filter((s) => {
-    if (filterLang.value !== 'all' && s.language !== filterLang.value)
-      return false
-    if (filterTag.value !== 'all' && !s.tags.includes(filterTag.value))
-      return false
-    if (q) {
-      const hit =
-        s.title.toLowerCase().includes(q) ||
-        s.tags.some((t) => t.toLowerCase().includes(q)) ||
-        (s.description ?? '').toLowerCase().includes(q) ||
-        s.content.toLowerCase().includes(q)
-      if (!hit) return false
-    }
-    return true
-  })
-})
 
 /** 是否处于编辑已有片段状态（决定按钮文案与删除可用性） */
 const isEditing = computed(() => editingId.value !== null)
@@ -289,47 +260,11 @@ onBeforeUnmount(() => {
 
     <div class="manager__body">
       <!-- 左侧：筛选 + 列表 -->
-      <aside class="manager__side">
-        <div class="filter">
-          <input
-            v-model="filterText"
-            class="filter__input"
-            placeholder="搜索过滤…"
-            spellcheck="false"
-          />
-          <select v-model="filterLang" class="filter__select">
-            <option value="all">全部语言</option>
-            <option v-for="l in SNIPPET_LANGUAGES" :key="l" :value="l">{{ l }}</option>
-          </select>
-          <select
-            v-model="filterTag"
-            class="filter__select"
-            :disabled="!allTags.length"
-          >
-            <option value="all">全部标签</option>
-            <option v-for="t in allTags" :key="t" :value="t">{{ t }}</option>
-          </select>
-        </div>
-
-        <ul class="manager__list">
-          <li
-            v-for="s in filtered"
-            :key="s.id"
-            class="manager__item"
-            :class="{ 'is-active': s.id === editingId }"
-            @click="startEdit(s)"
-          >
-            <div class="manager__item-title">{{ s.title }}</div>
-            <div class="manager__item-meta">
-              <span class="lang">{{ s.language }}</span>
-              <span v-for="t in s.tags" :key="t" class="tag">{{ t }}</span>
-            </div>
-          </li>
-          <li v-if="!filtered.length" class="manager__item-empty">
-            无匹配片段
-          </li>
-        </ul>
-      </aside>
+      <SnippetList
+        :snippets="snippets"
+        :editing-id="editingId"
+        @select="startEdit"
+      />
 
       <!-- 右侧：编辑器 -->
       <section class="manager__editor">
@@ -452,61 +387,7 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-/* 左侧 */
-.manager__side {
-  width: 300px;
-  display: flex;
-  flex-direction: column;
-  border-right: 1px solid var(--border);
-}
-.filter {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border-bottom: 1px solid var(--border);
-}
-.filter__input,
-.filter__select {
-  padding: 8px 10px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-.filter__select:disabled {
-  opacity: 0.5;
-}
-
-.manager__list {
-  list-style: none;
-  flex: 1;
-  overflow-y: auto;
-}
-.manager__item {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  cursor: pointer;
-}
-.manager__item.is-active {
-  background: var(--accent-soft);
-}
-.manager__item-title {
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.manager__item-meta {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 4px;
-}
-.manager__item-empty {
-  padding: 20px;
-  text-align: center;
-  color: var(--text-faint);
-}
+/* 左侧样式已迁至 SnippetList.vue；此处仅保留右侧编辑器规则。 */
 
 /* 右侧编辑器 */
 .manager__editor {
@@ -564,14 +445,8 @@ onBeforeUnmount(() => {
   padding: 2px 0;
 }
 
-.lang {
-  font-size: 11px;
-  color: var(--text-dim);
-  background: var(--bg);
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-family: var(--mono);
-}
+/* .lang / 列表项 .tag 样式已迁至 SnippetList.vue。
+   这里的 .tag 基类仍被编辑器「可删除标签」(.tag--removable) 使用，故保留。 */
 .tag {
   font-size: 11px;
   color: var(--accent);
