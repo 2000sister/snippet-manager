@@ -12,19 +12,31 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "lint": "eslint .",
+    "format": "prettier --write \"src/**/*.{ts,vue,css}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,vue,css}\"",
+    "test": "vitest run",
     "package:win": "electron-vite build && electron-builder --win"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^20.17.0",
     "@vitejs/plugin-vue": "^5.2.0",
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
+    "eslint": "^10.15.0",
+    "eslint-plugin-vue": "^10.12.1",
+    "globals": "^17.14.0",
     "highlight.js": "^11.10.0",
     "pinia": "^2.2.6",
+    "prettier": "^3.10.1",
     "typescript": "^5.6.3",
+    "typescript-eslint": "^8.72.2",
     "vite": "^5.4.11",
+    "vitest": "^3.2.7",
     "vue": "^3.5.13",
+    "vue-eslint-parser": "^10.4.2",
     "vue-tsc": "^2.1.10"
   }
 }

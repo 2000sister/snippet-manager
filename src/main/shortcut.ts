@@ -30,7 +30,8 @@ export function tryRegisterShortcut(accelerator: string): boolean {
     return true
   }
 
-  let ok = false
+  // catch 分支必然 return，故此处只声明类型，由 try 内赋值完成确定赋值
+  let ok: boolean
   try {
     // register 对非法 Accelerator 可能抛 TypeError（而非返回 false），必须兜住
     ok = globalShortcut.register(accelerator, () => toggleSearchWindow())

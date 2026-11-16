@@ -201,7 +201,8 @@ async function remove(): Promise<void> {
   if (!confirm('确认删除该片段？（5 秒内可撤销）')) return
   // 删除后本地列表就查不到这条了，而撤销需要完整对象，故先取出快照
   const target = snippets.value.find((s) => s.id === editingId.value)
-  let removed = false
+  // catch 分支必然 return，故此处只声明类型，由 try 内赋值完成确定赋值
+  let removed: boolean
   try {
     removed = await store.remove(editingId.value)
   } catch (err) {
