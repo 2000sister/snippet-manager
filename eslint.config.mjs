@@ -2,6 +2,7 @@ import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import pluginVue from 'eslint-plugin-vue'
 import globals from 'globals'
+import prettierConfig from 'eslint-config-prettier'
 
 export default tseslint.config(
   { ignores: ['out/**', 'dist/**', 'node_modules/**'] },
@@ -25,5 +26,8 @@ export default tseslint.config(
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }
       ]
     }
-  }
+  },
+  // 排版规则归 Prettier，ESLint 只保留正确性/安全类规则，避免两套格式化互相打架。
+  // 必须放在最后：前面的 flat/recommended 会把这里关掉的规则重新打开。
+  prettierConfig
 )

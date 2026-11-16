@@ -34,7 +34,7 @@ function escapeHtml(s: string): string {
 </script>
 
 <template>
-  <pre class="code-block"><code v-html="html" :class="`language-${language}`"></code></pre>
+  <pre class="code-block"><code :class="`language-${language}`" v-html="html"></code></pre>
 </template>
 
 <style scoped>
