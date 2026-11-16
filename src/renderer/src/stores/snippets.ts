@@ -14,9 +14,20 @@ export const useSnippetStore = defineStore('snippets', () => {
   /** 进行中的全量拉取；并发调用复用同一次请求，避免旧响应覆盖新列表 */
   let inflight: Promise<void> | null = null
 
+  /**
+   * 飞行期间又收到了刷新请求。
+   * 只复用旧请求会把这次刷新吞掉：旧请求的响应可能是在数据变更之前生成的，
+   * 等它落地后列表仍是旧的。这里记下待补标记，在当前请求结束后再补一次。
+   */
+  let pendingReload = false
+
   /** 从主进程加载全部片段 */
   async function load(): Promise<void> {
-    if (inflight) return inflight
+    if (inflight) {
+      pendingReload = true
+      return inflight
+    }
+
     inflight = window.api.snippet
       .list()
       .then((list) => {
@@ -24,7 +35,15 @@ export const useSnippetStore = defineStore('snippets', () => {
       })
       .finally(() => {
         inflight = null
+        if (pendingReload) {
+          pendingReload = false
+          // 补拉一次；这里没有调用方等它，故必须自带 catch，避免 unhandled rejection
+          void load().catch((err) => {
+            console.warn('[snippets] 补拉列表失败：', err)
+          })
+        }
       })
+
     return inflight
   }
 
