@@ -96,6 +96,11 @@ export interface ExportResult {
   path?: string
 }
 
+/** 启动诊断：读盘时被跳过的坏记录条数（0 表示无异常） */
+export interface StoreDiagnostics {
+  droppedOnLoad: number
+}
+
 /** 应用设置（独立 settings.json 存储） */
 export interface Settings {
   /** 全局唤起搜索窗的快捷键，Electron Accelerator 字符串 */
@@ -140,6 +145,8 @@ export interface Api {
     exportAll(): Promise<ExportResult>
     /** 弹出打开对话框，导入 JSON 片段（按 id 去重，已存在的跳过） */
     importAll(): Promise<ImportResult>
+    /** 读取启动诊断（一次性；调用后主进程侧计数清零） */
+    diagnostics(): Promise<StoreDiagnostics>
   }
   clipboard: {
     /** 写入文本到系统剪贴板 */

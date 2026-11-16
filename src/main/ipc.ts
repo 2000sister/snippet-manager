@@ -2,6 +2,7 @@ import { ipcMain, clipboard, dialog, BrowserWindow } from 'electron'
 import type { OpenDialogOptions, SaveDialogOptions, WebContents } from 'electron'
 import { promises as fs } from 'fs'
 import {
+  consumeDroppedOnLoad,
   createSnippet,
   importSnippets,
   listSnippets,
@@ -55,6 +56,14 @@ function broadcastSnippetsChanged(sender: WebContents): void {
 export function registerIpc(): void {
   // —— 片段 CRUD ——
   ipcMain.handle('snippet:list', () => listSnippets())
+
+  /**
+   * 启动诊断：报告本次读盘被跳过的坏记录数（一次性消费，主进程侧随即清零）。
+   * 打包态用户没有 DevTools，console.warn 等于静默，必须有一条能进到 UI 的通道。
+   */
+  ipcMain.handle('snippet:diagnostics', () => ({
+    droppedOnLoad: consumeDroppedOnLoad()
+  }))
 
   ipcMain.handle('snippet:create', async (e, input: SnippetInput) => {
     // 渲染层传来的只是「声称的类型」，运行时必须自己校验一遍

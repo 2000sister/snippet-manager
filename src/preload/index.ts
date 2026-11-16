@@ -29,7 +29,9 @@ const api: Api = {
     restore: (snippet) => ipcRenderer.invoke('snippet:restore', snippet),
     recordCopy: (id) => ipcRenderer.invoke('snippet:recordCopy', id),
     exportAll: () => ipcRenderer.invoke('snippet:export'),
-    importAll: () => ipcRenderer.invoke('snippet:import')
+    importAll: () => ipcRenderer.invoke('snippet:import'),
+    // 启动诊断：一次性读取「读盘时被跳过的坏记录数」，主进程侧随即清零
+    diagnostics: () => ipcRenderer.invoke('snippet:diagnostics')
   },
   clipboard: {
     copy: (text) => ipcRenderer.invoke('clipboard:copy', text)

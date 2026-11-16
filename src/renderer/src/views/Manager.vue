@@ -110,6 +110,21 @@ function flashError(err: unknown): void {
   }, 3000)
 }
 
+/** 启动诊断：本次读盘若有坏记录被跳过，必须让用户知道（数据可能不完整） */
+async function reportStoreDiagnostics(): Promise<void> {
+  try {
+    const diag = await window.api.snippet.diagnostics()
+    if (diag.droppedOnLoad > 0) {
+      flashError(
+        `启动时跳过 ${diag.droppedOnLoad} 条无法识别的片段记录，原文件已保留备份`
+      )
+    }
+  } catch (err) {
+    // 诊断失败不应打扰用户，仅留日志
+    console.warn('[manager] 读取启动诊断失败：', err)
+  }
+}
+
 /** 导入片段：弹出文件对话框，按 id 去重合并 */
 async function importAll(): Promise<void> {
   try {
@@ -237,6 +252,8 @@ function onContentKeydown(e: KeyboardEvent): void {
 
 onMounted(() => {
   store.load()
+  // 读盘被跳过坏记录时，打包态用户看不到 DevTools 日志，必须由 UI 告知
+  void reportStoreDiagnostics()
   // 监听数据变更（其他窗口增删改后广播），保持列表同步
   offChanged = window.api.on('snippets:changed', () => store.load())
 })

@@ -41,6 +41,9 @@ function emptyStore(): StoreData {
 /** 内存缓存，启动后由 initStore 填充 */
 let cache: StoreData | null = null
 
+/** 最近一次读盘时被丢弃的记录条数（供 UI 提示，读一次即清零） */
+let droppedOnLoad = 0
+
 /** 串行写队列：保证任意时刻只有一次落盘在飞，且按调用顺序完成 */
 let writeChain: Promise<void> = Promise.resolve()
 
@@ -88,6 +91,9 @@ async function readStore(): Promise<StoreData> {
       if (snippet) snippets.push(snippet)
       else dropped += 1
     }
+    // 无论是否为零都覆盖：droppedOnLoad 只描述「最近一次读盘」的结果，
+    // 上一次读到的坏记录数不能残留到本次（否则提示会张冠李戴）
+    droppedOnLoad = dropped
     if (dropped > 0) {
       console.warn(`[store] 读取到 ${dropped} 条无法识别的片段记录，已跳过`)
     }
@@ -171,6 +177,16 @@ async function commitSnippets(next: Snippet[]): Promise<void> {
 /** 应用启动时调用：读入内存缓存 */
 export async function initStore(): Promise<void> {
   cache = await readStore()
+}
+
+/**
+ * 取出并清零「读盘时被丢弃的记录数」。
+ * 用一次性消费而不是纯读取：Manager 每次打开都会查一次，永久返回非零会让提示反复出现。
+ */
+export function consumeDroppedOnLoad(): number {
+  const count = droppedOnLoad
+  droppedOnLoad = 0
+  return count
 }
 
 /** 返回全部片段（按更新时间降序，便于渲染层默认展示） */
