@@ -82,6 +82,17 @@ function checkContent(value: unknown): void {
   }
 }
 
+/**
+ * 置顶标记：只接受 undefined 或布尔值。
+ * 刻意不向「字符串 'true'」「1」妥协：这类脏值会在排序里被当真值误用，
+ * 又会因 normalize 层归一成 false 而出现「设置成功但没生效」的诡异现象，
+ * 故在入口直接拒绝，让调用方立刻看到问题。
+ */
+function checkPinned(value: unknown): void {
+  if (value === undefined) return
+  if (typeof value !== 'boolean') throw new Error('置顶标记必须是布尔值')
+}
+
 /** 校验并规范化新建片段的入参；不合法直接抛中文错误（会经 IPC reject 到渲染层） */
 export function assertSnippetInput(input: unknown): asserts input is SnippetInput {
   if (typeof input !== 'object' || input === null) {
@@ -93,6 +104,8 @@ export function assertSnippetInput(input: unknown): asserts input is SnippetInpu
   checkTags(raw.tags)
   checkDescription(raw.description)
   checkContent(raw.content)
+  // pinned 是新增的可选字段：只有显式提供了才校验，旧版调用方不带它照旧合法
+  if ('pinned' in raw) checkPinned(raw.pinned)
 }
 
 /**
@@ -109,6 +122,7 @@ export function assertSnippetPatch(patch: unknown): asserts patch is SnippetPatc
   if ('tags' in raw) checkTags(raw.tags)
   if ('description' in raw) checkDescription(raw.description)
   if ('content' in raw) checkContent(raw.content)
+  if ('pinned' in raw) checkPinned(raw.pinned)
 }
 
 /**
@@ -131,6 +145,21 @@ export function normalizeSnippet(raw: unknown): Snippet | null {
     typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt)
       ? r.updatedAt
       : createdAt
+  // 置顶：只有严格的 true 才算置顶。历史数据（无此字段）与脏值（'true' / 1）统一归为 false，
+  // 避免字符串真值在不该排序时把片段抬到顶部。
+  const pinned = r.pinned === true
+  // 复制次数：非负有限数字才采纳，其余归零；向下取整后写入，保持计数语义干净
+  const copyCount =
+    typeof r.copyCount === 'number' &&
+    Number.isFinite(r.copyCount) &&
+    r.copyCount >= 0
+      ? Math.floor(r.copyCount)
+      : 0
+  // 最近复制时间：可选字段，非法值直接丢弃（不编造时间，避免出现「从未复制却有时间」）
+  const lastCopiedAt =
+    typeof r.lastCopiedAt === 'number' && Number.isFinite(r.lastCopiedAt)
+      ? r.lastCopiedAt
+      : undefined
   return {
     id: r.id,
     title: typeof r.title === 'string' ? r.title : '',
@@ -141,7 +170,10 @@ export function normalizeSnippet(raw: unknown): Snippet | null {
     description: typeof r.description === 'string' ? r.description : undefined,
     content: typeof r.content === 'string' ? r.content : '',
     createdAt,
-    updatedAt
+    updatedAt,
+    pinned,
+    copyCount,
+    lastCopiedAt
   }
 }
 

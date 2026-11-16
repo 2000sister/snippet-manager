@@ -72,5 +72,19 @@ export const useSnippetStore = defineStore('snippets', () => {
     ]
   }
 
-  return { snippets, load, create, update, remove, restore }
+  /**
+   * 记录一次复制：先在主进程累加，再本地同步累加 copyCount / lastCopiedAt。
+   * 思路：不重排列表。主进程刻意不改 updatedAt，故本地也不动顺序；
+   * 若这里擅自重排，本窗口会与下一次全量拉取的顺序打架，界面跳一下。
+   */
+  async function recordCopy(id: string): Promise<void> {
+    await window.api.snippet.recordCopy(id)
+    const target = snippets.value.find((s) => s.id === id)
+    if (target) {
+      target.copyCount = (target.copyCount ?? 0) + 1
+      target.lastCopiedAt = Date.now()
+    }
+  }
+
+  return { snippets, load, create, update, remove, restore, recordCopy }
 })

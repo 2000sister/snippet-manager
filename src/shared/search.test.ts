@@ -208,4 +208,67 @@ describe('searchSnippets', () => {
     expect(original).toHaveLength(1)
     expect(original[0]).toBe(older)
   })
+
+  it('空查询时置顶优先于 updatedAt', () => {
+    // 置顶片段的 updatedAt 反而最旧：证明置顶确实压过了时间新鲜度
+    const pinnedOld = makeSnippet({
+      title: '置顶但旧',
+      updatedAt: BASE_TIME,
+      pinned: true
+    })
+    const freshUnpinned = makeSnippet({
+      title: '未置顶但新',
+      updatedAt: BASE_TIME + 1000
+    })
+
+    const results = searchSnippets([freshUnpinned, pinnedOld], '')
+
+    expect(results.map((r) => r.snippet.id)).toEqual([
+      pinnedOld.id,
+      freshUnpinned.id
+    ])
+    expect(results.every((r) => r.score === 0)).toBe(true)
+  })
+
+  it('有查询时有命中的置顶片段排在同分非置顶片段之前', () => {
+    // 两条内容完全同构，得分必然相同；只靠 pinned 区分先后
+    const plain = makeSnippet({ title: 'auth', updatedAt: BASE_TIME + 1000 })
+    const pinned = makeSnippet({
+      title: 'auth',
+      updatedAt: BASE_TIME,
+      pinned: true
+    })
+
+    const results = searchSnippets([plain, pinned], 'auth')
+
+    expect(results.map((r) => r.snippet.id)).toEqual([pinned.id, plain.id])
+    expect(results[0].score).toBe(results[1].score)
+    expect(results[0].score).toBe(300)
+  })
+
+  it('置顶不改变得分：同内容置顶与非置顶得分相同', () => {
+    const plain = makeSnippet({
+      title: 'auth',
+      tags: ['auth'],
+      description: 'auth',
+      content: 'auth',
+      updatedAt: BASE_TIME
+    })
+    const pinned = makeSnippet({
+      title: 'auth',
+      tags: ['auth'],
+      description: 'auth',
+      content: 'auth',
+      updatedAt: BASE_TIME,
+      pinned: true
+    })
+
+    const plainResult = searchSnippets([plain], 'auth')[0]
+    const pinnedResult = searchSnippets([pinned], 'auth')[0]
+
+    // 分数只由匹配质量（字段权重 × 分级）决定，pinned 不参与打分
+    expect(pinnedResult.score).toBe(plainResult.score)
+    // title 300 + tags 200 + description 100 + content 50
+    expect(pinnedResult.score).toBe(650)
+  })
 })

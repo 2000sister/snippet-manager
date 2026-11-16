@@ -27,6 +27,7 @@ const api: Api = {
     update: (id, patch) => ipcRenderer.invoke('snippet:update', id, patch),
     remove: (id) => ipcRenderer.invoke('snippet:remove', id),
     restore: (snippet) => ipcRenderer.invoke('snippet:restore', snippet),
+    recordCopy: (id) => ipcRenderer.invoke('snippet:recordCopy', id),
     exportAll: () => ipcRenderer.invoke('snippet:export'),
     importAll: () => ipcRenderer.invoke('snippet:import')
   },

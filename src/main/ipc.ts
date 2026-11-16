@@ -5,6 +5,7 @@ import {
   createSnippet,
   importSnippets,
   listSnippets,
+  recordSnippetCopy,
   removeSnippet,
   restoreSnippet,
   updateSnippet
@@ -87,6 +88,17 @@ export function registerIpc(): void {
     const safe = normalizeImportedSnippet(snippet)
     if (!safe) throw new Error('片段数据不完整，无法恢复')
     await restoreSnippet(safe)
+    broadcastSnippetsChanged(e.sender)
+  })
+
+  /**
+   * 记录一次复制统计（置顶/使用频次相关）。
+   * 与 update 分开的原因：它不改内容、不刷 updatedAt，只是累加 copyCount，
+   * 若走 update 通道会把置顶与内容字段也暴露在补丁里，语义混淆。
+   */
+  ipcMain.handle('snippet:recordCopy', async (e, id: string) => {
+    if (typeof id !== 'string' || !id) throw new Error('片段 id 非法')
+    await recordSnippetCopy(id)
     broadcastSnippetsChanged(e.sender)
   })
 

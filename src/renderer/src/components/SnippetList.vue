@@ -28,24 +28,33 @@ const allTags = computed(() =>
   Array.from(new Set(props.snippets.flatMap((s) => s.tags))).sort()
 )
 
-/** 过滤后的列表：按语言、标签、关键字三重过滤 */
+/**
+ * 过滤后的列表：按语言、标签、关键字三重过滤，再按「置顶优先 → updatedAt 降序」排序。
+ * 排序口径必须与搜索面板（shared/search 的 compareDefault）一致，
+ * 否则同一个片段在两处窗口里的位置不一样，用户会以为置顶没生效。
+ */
 const filtered = computed(() => {
   const q = filterText.value.trim().toLowerCase()
-  return props.snippets.filter((s) => {
-    if (filterLang.value !== 'all' && s.language !== filterLang.value)
-      return false
-    if (filterTag.value !== 'all' && !s.tags.includes(filterTag.value))
-      return false
-    if (q) {
-      const hit =
-        s.title.toLowerCase().includes(q) ||
-        s.tags.some((t) => t.toLowerCase().includes(q)) ||
-        (s.description ?? '').toLowerCase().includes(q) ||
-        s.content.toLowerCase().includes(q)
-      if (!hit) return false
-    }
-    return true
-  })
+  return props.snippets
+    .filter((s) => {
+      if (filterLang.value !== 'all' && s.language !== filterLang.value)
+        return false
+      if (filterTag.value !== 'all' && !s.tags.includes(filterTag.value))
+        return false
+      if (q) {
+        const hit =
+          s.title.toLowerCase().includes(q) ||
+          s.tags.some((t) => t.toLowerCase().includes(q)) ||
+          (s.description ?? '').toLowerCase().includes(q) ||
+          s.content.toLowerCase().includes(q)
+        if (!hit) return false
+      }
+      return true
+    })
+    .sort((a, b) => {
+      const pinDiff = Number(b.pinned === true) - Number(a.pinned === true)
+      return pinDiff || b.updatedAt - a.updatedAt
+    })
 })
 </script>
 
@@ -80,7 +89,10 @@ const filtered = computed(() => {
         :class="{ 'is-active': s.id === props.editingId }"
         @click="emit('select', s)"
       >
-        <div class="manager__item-title">{{ s.title }}</div>
+        <div class="manager__item-title">
+          <span v-if="s.pinned" class="pin">置顶</span>
+          {{ s.title }}
+        </div>
         <div class="manager__item-meta">
           <span class="lang">{{ s.language }}</span>
           <span v-for="t in s.tags" :key="t" class="tag">{{ t }}</span>
@@ -163,5 +175,15 @@ const filtered = computed(() => {
   background: var(--accent-soft);
   padding: 2px 6px;
   border-radius: 4px;
+}
+/* 置顶标记：与 .tag 同规格，位置在标题最前，避免被 nowrap 截断 */
+.pin {
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-right: 6px;
+  vertical-align: 1px;
 }
 </style>

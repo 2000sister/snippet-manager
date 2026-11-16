@@ -43,7 +43,8 @@ function emptyForm(): SnippetInput {
     language: 'javascript',
     tags: [],
     description: '',
-    content: ''
+    content: '',
+    pinned: false
   }
 }
 
@@ -65,7 +66,8 @@ function startEdit(s: Snippet): void {
     language: s.language,
     tags: [...s.tags],
     description: s.description ?? '',
-    content: s.content
+    content: s.content,
+    pinned: s.pinned ?? false
   }
   tagInput.value = ''
 }
@@ -147,7 +149,9 @@ async function save(): Promise<void> {
       language: form.value.language,
       tags: [...form.value.tags],
       description: form.value.description?.trim() || undefined,
-      content: form.value.content
+      content: form.value.content,
+      // 置顶走普通 create/update 通道：create 时直接落库为 true，update 时作为白名单字段合并
+      pinned: form.value.pinned ?? false
     }
     if (editingId.value) {
       await store.update(editingId.value, payload)
@@ -306,6 +310,13 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div class="field field--inline">
+          <label>
+            <input v-model="form.pinned" type="checkbox" />
+            置顶（排序时优先显示）
+          </label>
+        </div>
+
         <div class="field">
           <label>说明（可选）</label>
           <input
@@ -408,6 +419,26 @@ onBeforeUnmount(() => {
 .field--grow {
   flex: 1;
   min-height: 160px;
+}
+/* 置顶复选框行：与列式 .field 区分，让勾选框与文案水平对齐 */
+.field--inline {
+  display: flex;
+  align-items: center;
+}
+.field--inline label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+/* 上方的 .field input 规则是为文本框写的，复选框必须撤销掉那套内边距/边框，否则会变成大方块 */
+.field--inline input[type='checkbox'] {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  width: auto;
+  flex-shrink: 0;
 }
 .field label {
   font-size: 12px;

@@ -47,16 +47,34 @@ export interface Snippet {
   createdAt: number
   /** 更新时间戳（ms） */
   updatedAt: number
+  /** 是否置顶：置顶片段在排序中优先 */
+  pinned?: boolean
+  /** 被复制到剪贴板的次数 */
+  copyCount?: number
+  /** 最近一次复制的时间戳（ms） */
+  lastCopiedAt?: number
 }
 
-/** 新建片段时的输入字段（id 与时间戳由主进程补全） */
+/**
+ * 新建片段时的输入字段（id 与时间戳由主进程补全）。
+ * pinned 可选：允许新建时直接置顶，缺省按 false 落库。
+ * 注意 copyCount / lastCopiedAt 是使用统计，只在 recordCopy 通道内累加，
+ * 不接受新建或普通更新改写。
+ */
 export type SnippetInput = Pick<
   Snippet,
-  'title' | 'language' | 'tags' | 'description' | 'content'
+  'title' | 'language' | 'tags' | 'description' | 'content' | 'pinned'
 >
 
-/** 更新片段时的补丁，所有字段可选 */
-export type SnippetPatch = Partial<SnippetInput>
+/**
+ * 更新片段时的补丁，所有字段可选。
+ * pinned 显式声明为可选布尔项：置顶是用户偏好而非内容，
+ * 允许经普通 update 通道切换，copyCount / lastCopiedAt 则只读。
+ */
+export type SnippetPatch = Partial<SnippetInput> & {
+  /** 允许通过普通更新通道切换置顶 */
+  pinned?: boolean
+}
 
 /** 存储文件结构 */
 export interface StoreData {
@@ -114,6 +132,8 @@ export interface Api {
     remove(id: string): Promise<{ removed: boolean }>
     /** 按原 id 加回被删除的片段（撤销删除）；id 已存在时幂等忽略 */
     restore(snippet: Snippet): Promise<void>
+    /** 记录一次复制：只加 copyCount 与 lastCopiedAt，不改 updatedAt */
+    recordCopy(id: string): Promise<void>
     /** 弹出保存对话框，把全部片段导出为 JSON */
     exportAll(): Promise<ExportResult>
     /** 弹出打开对话框，导入 JSON 片段（按 id 去重，已存在的跳过） */

@@ -192,7 +192,10 @@ export function createSnippet(input: SnippetInput): Promise<Snippet> {
       description: input.description,
       content: input.content,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      pinned: input.pinned ?? false,
+      copyCount: 0,
+      lastCopiedAt: undefined
     }
     await commitSnippets([...current.snippets, snippet])
     return snippet
@@ -221,7 +224,11 @@ export function updateSnippet(
       description: 'description' in patch ? patch.description : prev.description,
       content: patch.content ?? prev.content,
       createdAt: prev.createdAt, // 只读：不接受外部改写
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      // 置顶可经普通更新通道切换；补丁里「存在但为 undefined」时回落旧值，避免把置顶误清掉
+      pinned: 'pinned' in patch ? (patch.pinned ?? prev.pinned) : prev.pinned,
+      copyCount: prev.copyCount, // 只读，不接受外部改写
+      lastCopiedAt: prev.lastCopiedAt // 只读
     }
     const next = [...current.snippets]
     next[idx] = updated
@@ -268,5 +275,30 @@ export function importSnippets(items: Snippet[]): Promise<ImportResult> {
     const fresh = items.filter((s) => !existing.has(s.id))
     if (fresh.length) await commitSnippets([...fresh, ...current.snippets])
     return { imported: fresh.length, skipped: items.length - fresh.length }
+  })
+}
+
+/**
+ * 记录一次复制：只累加 copyCount 与刷新 lastCopiedAt，刻意不改 updatedAt。
+ * 为什么不改 updatedAt：
+ * 1. updatedAt 的语义是「内容被编辑」，复制并未改变内容；若每次复制都刷新它，
+ *    置顶之外的默认顺序会变成「按最近复制」，用户只是查看/复制一遍就会打乱列表。
+ * 2. 复制统计是高频动作，让它只影响 copyCount 与 lastCopiedAt，保持 updatedAt
+ *    作为用户可理解的「我上次改这条的时间」。
+ * 找不到该 id 时静默返回：复制本身已成功，统计记不上不应让用户看到报错。
+ */
+export function recordSnippetCopy(id: string): Promise<void> {
+  return serialize(async () => {
+    const current = await ensureCache()
+    const idx = current.snippets.findIndex((s) => s.id === id)
+    if (idx === -1) return
+    const prev = current.snippets[idx]
+    const next = [...current.snippets]
+    next[idx] = {
+      ...prev,
+      copyCount: (prev.copyCount ?? 0) + 1,
+      lastCopiedAt: Date.now()
+    }
+    await commitSnippets(next)
   })
 }

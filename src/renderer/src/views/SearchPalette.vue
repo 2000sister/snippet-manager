@@ -55,6 +55,12 @@ watch(selectedIndex, (i) => {
 async function copySelected(): Promise<void> {
   if (!selected.value) return
   await window.api.clipboard.copy(selected.value.snippet.content)
+  // 复制统计失败不能淹没复制成功这件事：夹在 catch 里，仅留下可排查的告警
+  try {
+    await store.recordCopy(selected.value.snippet.id)
+  } catch (err) {
+    console.warn('[palette] 复制计数写入失败（不影响本次复制）：', err)
+  }
   copied.value = selected.value.snippet.title
   if (hideTimer) clearTimeout(hideTimer)
   hideTimer = setTimeout(() => {
@@ -156,7 +162,10 @@ onBeforeUnmount(() => {
           @mouseenter="selectedIndex = i"
           @click="copySelected"
         >
-          <span class="palette__title">{{ r.snippet.title }}</span>
+          <span class="palette__title">
+            <span v-if="r.snippet.pinned" class="pin">置顶</span>
+            {{ r.snippet.title }}
+          </span>
           <div class="palette__meta">
             <span class="palette__lang">{{ r.snippet.language }}</span>
             <span
@@ -175,7 +184,10 @@ onBeforeUnmount(() => {
 
       <div v-if="selected" class="palette__preview">
         <div class="palette__preview-head">
-          <strong>{{ selected.snippet.title }}</strong>
+          <strong>
+            <span v-if="selected.snippet.pinned" class="pin">置顶</span>
+            {{ selected.snippet.title }}
+          </strong>
           <span class="palette__lang">{{ selected.snippet.language }}</span>
         </div>
         <CodeBlock
@@ -279,6 +291,16 @@ onBeforeUnmount(() => {
   background: var(--accent-soft);
   padding: 2px 6px;
   border-radius: 4px;
+}
+/* 置顶标记：与 .palette__tag 同规格但用强调色底，和标签区分开 */
+.pin {
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-right: 6px;
+  vertical-align: 1px;
 }
 
 .palette__empty {
