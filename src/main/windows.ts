@@ -179,6 +179,19 @@ function notifySearchShown(win: BrowserWindow): void {
 }
 
 /**
+ * 仅显示并聚焦搜索窗；已显示时不做任何响应（不清空输入、不重复通知渲染层）。
+ * 供全局快捷键使用：面板已打开时再按快捷键应无副作用。
+ */
+export function showSearchWindow(): void {
+  ensureWindows()
+  const win = searchWindow!
+  if (win.isVisible()) return
+  win.show()
+  win.focus()
+  notifySearchShown(win)
+}
+
+/**
  * 切换搜索窗显隐（快捷键触发）。
  * 已显示且聚焦则隐藏，否则显示并聚焦、通知渲染层清空输入。
  */

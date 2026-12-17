@@ -55,7 +55,7 @@ npm run package:win   # 产物在 dist/
 
 | 快捷键 | 作用 |
 |---|---|
-| `Ctrl+Shift+Space` | 唤起 / 关闭搜索面板（全局） |
+| `Ctrl+Shift+Space` | 唤起搜索面板（全局） |
 | `↑` / `↓` | 选择片段 |
 | `Enter` | 复制选中片段正文到剪贴板 |
 | `Esc` | 关闭搜索面板 |

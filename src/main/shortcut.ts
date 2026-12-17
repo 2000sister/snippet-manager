@@ -1,6 +1,6 @@
 import { globalShortcut } from 'electron'
 import { getSettings } from './settings'
-import { toggleSearchWindow } from './windows'
+import { showSearchWindow } from './windows'
 
 /**
  * 全局快捷键管理
@@ -34,7 +34,7 @@ export function tryRegisterShortcut(accelerator: string): boolean {
   let ok: boolean
   try {
     // register 对非法 Accelerator 可能抛 TypeError（而非返回 false），必须兜住
-    ok = globalShortcut.register(accelerator, () => toggleSearchWindow())
+    ok = globalShortcut.register(accelerator, showSearchWindow)
   } catch (err) {
     console.warn(`[shortcut] 快捷键格式非法，未注册: ${accelerator}`, err)
     return false
