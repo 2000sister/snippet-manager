@@ -1,36 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import hljs from 'highlight.js/lib/common'
-import 'highlight.js/styles/github.css'
+import { highlightCode } from '../utils/highlight'
 
 const props = defineProps<{
   code: string
   language: string
 }>()
 
-/**
- * 生成语法高亮 HTML。
- * 思路：优先用指定语言高亮；语言未注册或高亮异常时回退为转义纯文本，
- * 避免抛错导致整块代码不显示。
- */
-const html = computed(() => {
-  if (props.language && hljs.getLanguage(props.language)) {
-    try {
-      return hljs.highlight(props.code, { language: props.language }).value
-    } catch {
-      // 高亮异常：回退纯文本
-    }
-  }
-  return escapeHtml(props.code)
-})
-
-/** HTML 转义，防止代码内容被当作 HTML 解析 */
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-}
+/** 语法高亮 HTML（口径与编辑器叠层高亮一致） */
+const html = computed(() => highlightCode(props.code, props.language))
 </script>
 
 <template>
@@ -38,16 +16,18 @@ function escapeHtml(s: string): string {
 </template>
 
 <style scoped>
+/* 预览窗口：长行软换行而不是被裁掉，内容永远不需要横向滚动去找 */
 .code-block {
   margin: 0;
-  padding: 12px 14px;
-  background: #f6f8fa;
-  border-radius: 8px;
-  overflow: auto;
   font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.6;
-  white-space: pre;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  tab-size: 2;
+  background: transparent;
 }
 .code-block code {
   font-family: inherit;
